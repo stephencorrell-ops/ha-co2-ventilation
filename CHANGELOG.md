@@ -4,6 +4,17 @@ All notable changes to CO2 Ventilation. Newest first.
 
 After updating in HACS, restart Home Assistant and refresh your dashboard (close and reopen the app on a phone or tablet) so the new card loads.
 
+## 0.18.0
+
+- New optional **House humidifier** control (under Configure): pick the switch or relay that turns the humidifier on and an outdoor temperature sensor.
+  - The target is 40 % at 30 °F outside and warmer, 5 % lower for every 10 °F colder, never below 20 %. A window fog offset shifts the whole curve. It never runs above 60 °F outside. All of these are adjustable.
+  - It runs 2 % below the target until it reaches it, only while something else runs the blower (anything except air conditioning; a defrost cycle doesn't stop it). The blower stays at medium or faster while it steams.
+  - When the heat pump or ventilation stops, it holds the fan on at medium until the target is reached, for up to 60 minutes.
+- New entities: Humidifier control switch, Humidifier and Humidity target sensors, and sliders for the base target, window fog offset, lowest target, off-above temperature and extra fan run.
+- CO2 card: a Humidifier row with an on/off toggle and what it's doing, and a folded Humidity section with the target sliders and the curve. The status row adds "+ humidifying" with the house humidity and target.
+- Thermostat card: a Humid lane, a Humidifier runtime total, and the target as a dashed line on the humidity chart. A fan held on for the humidifier shows in the Fan speed lane, not as CO2 ventilation.
+- Fix: the integration no longer sends the fan a second turn-on command while the first is still on its way.
+
 ## 0.17.2
 
 - Fix: during ventilation the G input read on even when nothing was calling the fan, because the ECM leaks voltage back onto the medium tap that G is wired to. That made ventilation look like "Called by Nest and CO₂" and recorded every run as Medium. Now G only counts as a real call while the vent fan is on if G came on first (or the Nest reports its fan timer on). This fixes the Fan speed sensor, the HVAC activity sensor, the CO2 card's status row, and the thermostat card's chips and chart. The chart re-reads past days with the same rule. Fan speed history recorded before this update keeps its Medium readings.

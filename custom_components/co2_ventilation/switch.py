@@ -28,6 +28,8 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = [AutoVentilationSwitch(controller, "auto")]
     if controller.shower_configured:
         entities.append(ShowerVentilationSwitch(controller, "shower"))
+    if controller.humidifier_configured:
+        entities.append(HumidifierControlSwitch(controller, "humidifier"))
     async_add_entities(entities)
 
 
@@ -74,3 +76,25 @@ class ShowerVentilationSwitch(Co2VentilationEntity, SwitchEntity, RestoreEntity)
     async def async_turn_off(self, **kwargs: Any) -> None:
         self.controller.set_shower_enabled(False)
 
+
+
+class HumidifierControlSwitch(Co2VentilationEntity, SwitchEntity, RestoreEntity):
+    """Turns humidifier control on or off. Off keeps the humidifier off."""
+
+    _attr_icon = "mdi:air-humidifier"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None:
+            self.controller.humidifier_enabled = last.state != STATE_OFF
+
+    @property
+    def is_on(self) -> bool:
+        return self.controller.humidifier_enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self.controller.set_humidifier_enabled(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self.controller.set_humidifier_enabled(False)

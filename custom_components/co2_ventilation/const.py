@@ -27,6 +27,11 @@ CONF_HOUSE_HUMIDITY = "house_humidity"
 CONF_EXHAUST_FAN = "exhaust_fan"
 SHOWER_KEYS = (CONF_BATH_HUMIDITY, CONF_HOUSE_HUMIDITY, CONF_EXHAUST_FAN)
 CALLER_HUMIDITY = "humidity"
+# Optional house humidifier section.
+CONF_HUMIDIFIER = "humidifier"
+CONF_HUMIDIFIER_ENTITY = "humidifier_entity"
+CONF_OUTDOOR_TEMP = "outdoor_temperature"
+HUMIDIFIER_KEYS = (CONF_HUMIDIFIER_ENTITY, CONF_OUTDOOR_TEMP)
 
 THERMOSTAT_KEYS = (
     CONF_CLIMATE,
@@ -95,7 +100,16 @@ CALLER_REMOTE = "remote"
 FAN_CALLER_OFF = "off"
 FAN_CALLER_CO2 = "co2"
 FAN_CALLER_SHOWER = "shower"
-FAN_CALLERS = [FAN_CALLER_OFF, FAN_CALLER_CO2, FAN_CALLER_SHOWER, CALLER_REMOTE, CALLER_MANUAL]
+# The humidifier holding the fan on to reach its target.
+FAN_CALLER_HUMIDIFIER = "humidifier"
+FAN_CALLERS = [
+    FAN_CALLER_OFF,
+    FAN_CALLER_CO2,
+    FAN_CALLER_SHOWER,
+    CALLER_REMOTE,
+    CALLER_MANUAL,
+    FAN_CALLER_HUMIDIFIER,
+]
 # Blower speed (tap) for each thermostat call, as wired at the air handler:
 # G and Y run medium (tap 3), the heat strips (W2) run high (tap 5).
 THERMOSTAT_CALL_LEVEL = 3

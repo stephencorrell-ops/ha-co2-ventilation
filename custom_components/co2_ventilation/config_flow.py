@@ -31,6 +31,9 @@ from .const import (
     CONF_EXHAUST_FAN,
     CONF_HOUSE_HUMIDITY,
     CONF_HUMIDITY,
+    CONF_HUMIDIFIER,
+    CONF_HUMIDIFIER_ENTITY,
+    CONF_OUTDOOR_TEMP,
     CONF_SHOWER,
     CONF_STARTUP_DELAY,
     CONF_TEMPERATURE,
@@ -86,7 +89,29 @@ def _schema(defaults: dict[str, Any], include_name: bool) -> vol.Schema:
         _shower_schema(defaults.get(CONF_SHOWER) or {}),
         {"collapsed": True},
     )
+    fields[vol.Optional(CONF_HUMIDIFIER)] = section(
+        _humidifier_schema(defaults.get(CONF_HUMIDIFIER) or {}),
+        {"collapsed": True},
+    )
     return vol.Schema(fields)
+
+
+def _humidifier_schema(current: dict[str, Any]) -> vol.Schema:
+    """Optional house humidifier: what turns it on, and the outdoor temperature."""
+    return vol.Schema(
+        {
+            _optional(CONF_HUMIDIFIER_ENTITY, current): selector.EntitySelector(
+                selector.EntitySelectorConfig(
+                    domain=["switch", "humidifier", "input_boolean", "fan", "light"]
+                )
+            ),
+            _optional(CONF_OUTDOOR_TEMP, current): selector.EntitySelector(
+                selector.EntitySelectorConfig(
+                    domain="sensor", device_class=SensorDeviceClass.TEMPERATURE
+                )
+            ),
+        }
+    )
 
 
 def _shower_schema(current: dict[str, Any]) -> vol.Schema:

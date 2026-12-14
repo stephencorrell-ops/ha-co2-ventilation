@@ -42,6 +42,18 @@
               "house_humidity": "Pick one or more; they're averaged, skipping any that are offline. Leave empty to use the thermostat's humidity.",
               "exhaust_fan": "Optional. Turned on for the shower only if the air conditioning ran in the last week (adjustable), so in heating season the shower's moisture stays in the house."
             }
+          },
+          "humidifier": {
+            "name": "House humidifier (optional)",
+            "description": "Runs a steam humidifier while the blower runs (anything but air conditioning), aiming for a humidity target that drops as it gets colder outside so the windows don't fog. It never runs above the off-above outdoor temperature. Uses the house humidity sensors from the shower section, or the thermostat's humidity. The target and limits are adjustable on the device page and the card.",
+            "data": {
+              "humidifier_entity": "Humidifier control",
+              "outdoor_temperature": "Outdoor temperature sensor"
+            },
+            "data_description": {
+              "humidifier_entity": "The switch or relay that turns the humidifier on. The humidifier's own controller shouldn't call the fan by itself.",
+              "outdoor_temperature": "Sets the humidity target. If it goes unavailable, the humidifier stops."
+            }
           }
         }
       }
@@ -89,6 +101,18 @@
               "house_humidity": "Pick one or more; they're averaged, skipping any that are offline. Leave empty to use the thermostat's humidity.",
               "exhaust_fan": "Optional. Turned on for the shower only if the air conditioning ran in the last week (adjustable), so in heating season the shower's moisture stays in the house."
             }
+          },
+          "humidifier": {
+            "name": "House humidifier (optional)",
+            "description": "Runs a steam humidifier while the blower runs (anything but air conditioning), aiming for a humidity target that drops as it gets colder outside so the windows don't fog. It never runs above the off-above outdoor temperature. Uses the house humidity sensors from the shower section, or the thermostat's humidity. The target and limits are adjustable on the device page and the card.",
+            "data": {
+              "humidifier_entity": "Humidifier control",
+              "outdoor_temperature": "Outdoor temperature sensor"
+            },
+            "data_description": {
+              "humidifier_entity": "The switch or relay that turns the humidifier on. The humidifier's own controller shouldn't call the fan by itself.",
+              "outdoor_temperature": "Sets the humidity target. If it goes unavailable, the humidifier stops."
+            }
           }
         }
       }
@@ -122,6 +146,21 @@
       },
       "shower_exhaust_cooling_days": {
         "name": "Exhaust fan cooling window"
+      },
+      "humidifier_target": {
+        "name": "Base humidity target"
+      },
+      "humidifier_offset": {
+        "name": "Window fog offset"
+      },
+      "humidifier_min_target": {
+        "name": "Lowest humidity target"
+      },
+      "humidifier_off_above": {
+        "name": "Humidifier off above"
+      },
+      "humidifier_extra_run_minutes": {
+        "name": "Humidifier extra fan run"
       }
     },
     "select": {
@@ -151,6 +190,9 @@
       },
       "shower": {
         "name": "Shower ventilation"
+      },
+      "humidifier": {
+        "name": "Humidifier control"
       }
     },
     "button": {
@@ -189,7 +231,8 @@
           "co2": "CO2",
           "shower": "Shower humidity",
           "remote": "Remote",
-          "manual": "By hand"
+          "manual": "By hand",
+          "humidifier": "Humidifier"
         }
       },
       "fan_speed": {
@@ -226,6 +269,24 @@
           "manual": "Fan on manually",
           "no_data": "No sensor data"
         }
+      },
+      "humidifier_state": {
+        "name": "Humidifier",
+        "state": {
+          "off": "Off",
+          "humidifying": "Humidifying",
+          "holding": "Holding the fan on",
+          "waiting": "Waiting for the fan",
+          "satisfied": "At target",
+          "too_warm": "Too warm outside",
+          "cooling": "Air conditioning",
+          "spent": "Extra fan run used",
+          "no_data": "No data",
+          "disabled": "Disabled"
+        }
+      },
+      "humidity_target": {
+        "name": "Humidity target"
       }
     }
   },

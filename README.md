@@ -90,6 +90,28 @@ The shower and CO2 share the fan: it runs at the higher of the two speeds and on
 | `number.co2_ventilation_exhaust_fan_cooling_window` | Exhaust fan runs only if cooling ran within this many days (default 7; only with an exhaust fan) |
 | `sensor.co2_ventilation_last_cooling_run` | When the air conditioning last ran (only with an exhaust fan) |
 
+## House humidifier
+
+Under **Configure**, the optional **House humidifier** section takes the switch or relay that turns the humidifier on (for example a steam humidifier wired as a plain on/off input) and an outdoor temperature sensor. House humidity comes from the shower section's house sensors, or the thermostat's humidity.
+
+- **Target:** the base target (40 % by default) at 30 °F outside and warmer, 5 % lower for every 10 °F colder, never below the lowest target (20 %), so the windows don't fog. **Window fog offset** shifts the whole curve.
+- **When it runs:** it starts 2 % below the target and stops at the target, but only while something else is running the blower: the thermostat's fan, heat pump or heat strips (a defrost cycle counts), CO2, the shower, a remote, or the fan on by hand. Air conditioning doesn't count, and air conditioning that runs 5 minutes stops it (Y + O without W2; the 5 minutes keep the start of a defrost from stopping it).
+- **Fan:** while it runs the blower stays at medium or faster, so the steam doesn't condense in the duct. When whatever was running the blower stops, it holds the ventilation fan on at medium until the house reaches the target, for up to the **Extra fan run** (60 minutes). If that runs out it waits for the blower to run again. Turning the fan off by hand ends the hold.
+- **Never:** above **Off above** outside (60 °F), with **Humidifier control** off, or when the house humidity or outdoor temperature is unavailable.
+
+The humidifier's own controller shouldn't call the fan (G) by itself, or it can run the blower without Home Assistant knowing.
+
+| Entity | What it is |
+|---|---|
+| `switch.co2_ventilation_humidifier_control` | Turns humidifier control on or off |
+| `sensor.co2_ventilation_humidifier` | What it's doing: Off, Humidifying, Holding the fan on, Waiting for the fan, At target, Too warm outside, Air conditioning, Extra fan run used, No data, Disabled. Attributes: target, house humidity, outdoor temperature, minutes left in the hold |
+| `sensor.co2_ventilation_humidity_target` | The target right now, from the outdoor temperature |
+| `number.co2_ventilation_base_humidity_target` | Target at 30 °F and warmer (default 40 %) |
+| `number.co2_ventilation_window_fog_offset` | Shifts the whole curve (default 0) |
+| `number.co2_ventilation_lowest_humidity_target` | The target never goes below this (default 20 %) |
+| `number.co2_ventilation_humidifier_off_above` | Never runs above this outdoor temperature (default 60 °F) |
+| `number.co2_ventilation_humidifier_extra_fan_run` | How long it may hold the fan on (default 60 minutes) |
+
 ## Thermostat and fan runtime
 
 Under **Configure**, the optional **Thermostat** section takes:

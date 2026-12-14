@@ -23,6 +23,7 @@ except ImportError:  # Home Assistant before 2025.2
     )
 
 from . import Co2VentilationConfigEntry
+from .humidifier import HUM_RUNNING, HUM_STATES
 from .const import (
     ACTIVITIES,
     CONF_CLIMATE,
@@ -56,6 +57,14 @@ async def async_setup_entry(
             *(
                 [LastCoolingSensor(controller, "last_cooling")]
                 if controller.shower_configured and controller.shower_config.get("exhaust_fan")
+                else []
+            ),
+            *(
+                [
+                    HumidifierSensor(controller, "humidifier_state"),
+                    HumidityTargetSensor(controller, "humidity_target"),
+                ]
+                if controller.humidifier_configured
                 else []
             ),
             FanRuntimeSensor(controller, "filter_runtime"),
@@ -274,6 +283,47 @@ class FanCallerSensor(Co2VentilationEntity, SensorEntity):
             "remote": "mdi:remote",
             "manual": "mdi:gesture-tap",
         }.get(self.native_value, "mdi:fan")
+
+
+class HumidifierSensor(Co2VentilationEntity, SensorEntity):
+    """What the house humidifier is doing. Its history drives the thermostat
+    card's Humid lane and humidifier runtime."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = HUM_STATES
+    _attr_icon = "mdi:air-humidifier"
+
+    @property
+    def native_value(self) -> str:
+        return self.controller.humidifier_state
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        c = self.controller
+        hold = c.hold_remaining()
+        return {
+            "running": c.humidifier_state in HUM_RUNNING,
+            "target": c.humidifier_target,
+            "house_humidity": c.house_humidity(),
+            "outdoor_temperature": c.outdoor_temp,
+            "hold_remaining_min": round(hold) if hold is not None else None,
+            "humidifier_entity": c.humidifier_config.get("humidifier_entity"),
+            "outdoor_sensor": c.humidifier_config.get("outdoor_temperature"),
+            "house_sensors": c.house_humidity_sources(),
+        }
+
+
+class HumidityTargetSensor(Co2VentilationEntity, SensorEntity):
+    """The humidity target for the current outdoor temperature."""
+
+    _attr_device_class = SensorDeviceClass.HUMIDITY
+    _attr_native_unit_of_measurement = "%"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+
+    @property
+    def native_value(self) -> float | None:
+        return self.controller.humidifier_target
 
 
 class ShowerHumiditySensor(Co2VentilationEntity, SensorEntity):

@@ -53,6 +53,9 @@ from .const import (
     CONF_EXHAUST_FAN,
     CONF_HOUSE_HUMIDITY,
     CONF_HUMIDITY,
+    CONF_HUMIDIFIER,
+    CONF_HUMIDIFIER_ENTITY,
+    CONF_OUTDOOR_TEMP,
     CONF_SHOWER,
     CONF_CO2_SENSORS,
     CONF_FAN_ENTITY,
@@ -64,6 +67,7 @@ from .const import (
     DEFAULT_SPEED,
     DEFAULT_STARTUP_DELAY,
     FAN_CALLER_CO2,
+    FAN_CALLER_HUMIDIFIER,
     FAN_CALLER_OFF,
     FAN_CALLER_SHOWER,
     SPEED_BY_LEVEL,
@@ -76,8 +80,27 @@ from .const import (
     STATUS_NO_DATA,
     STATUS_STARTING,
     STATUS_VENTILATING,
+    HUMIDIFIER_KEYS,
     SHOWER_KEYS,
     THERMOSTAT_KEYS,
+)
+from .humidifier import (
+    FAN_LEVEL as HUMIDIFIER_FAN_LEVEL,
+    HUM_COOLING,
+    HUM_DISABLED,
+    HUM_HOLDING,
+    HUM_HUMIDIFYING,
+    HUM_NO_DATA,
+    HUM_OFF,
+    HUM_RUNNING,
+    HUM_SATISFIED,
+    HUM_SPENT,
+    HUM_TOO_WARM,
+    HUM_WAITING,
+    ON_MARGIN,
+    HumidifierSettings,
+    target_for,
+    to_fahrenheit,
 )
 from .humidity import MODE_HIGH, MODE_LOW, ShowerHumidity
 from .runtime import FanRuntimeTracker
@@ -87,6 +110,10 @@ SHOWER_TICK = timedelta(seconds=30)
 # Cooling has to run this long without the heat strips before it counts, so
 # a defrost cycle (which also energizes Y and O) never looks like cooling.
 COOLING_MIN = timedelta(minutes=10)
+# Y + O without W2 has to last this long before it stops the humidifier:
+# a defrost cycle can energize O a moment before W2.
+HUMIDIFIER_COOLING_MIN = timedelta(minutes=5)
+HUMIDIFIER_TICK = timedelta(seconds=30)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -139,6 +166,21 @@ class Co2VentilationController:
         self.last_cooling: datetime | None = None
         self._cooling_since: datetime | None = None
         self._on_since: datetime | None = None
+        # House humidifier.
+        self.humidifier_enabled = True
+        self.humidifier_settings = HumidifierSettings()
+        self.humidifier_state: str = HUM_OFF
+        self.humidifier_target: float | None = None
+        self.outdoor_temp: float | None = None
+        self._humidifying = False
+        # Holding the vent fan on (at medium) for the humidifier.
+        self._humid_fan = False
+        self._hold_since: datetime | None = None
+        self._hold_spent = False
+        self._hum_cooling_since: datetime | None = None
+        self._hum_requested: bool | None = None
+        self._fan_off_sent: datetime | None = None
+        self._fan_on_sent: datetime | None = None
         self._pending_off: CALLBACK_TYPE | None = None
         self._startup_timer: CALLBACK_TYPE | None = None
         self._unsubs: list[CALLBACK_TYPE] = []
@@ -232,6 +274,26 @@ class Co2VentilationController:
             return None
         return round(bath - house, 1)
 
+    @property
+    def humidifier_config(self) -> dict[str, str | None]:
+        section = self._conf(CONF_HUMIDIFIER) or {}
+        return {key: section.get(key) or None for key in HUMIDIFIER_KEYS}
+
+    @property
+    def humidifier_configured(self) -> bool:
+        c = self.humidifier_config
+        return bool(c[CONF_HUMIDIFIER_ENTITY] and c[CONF_OUTDOOR_TEMP])
+
+    def _outdoor_f(self) -> float | None:
+        state = self.hass.states.get(self.humidifier_config[CONF_OUTDOOR_TEMP] or "")
+        if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return None
+        try:
+            value = float(state.state)
+        except ValueError:
+            return None
+        return round(to_fahrenheit(value, state.attributes.get("unit_of_measurement")), 1)
+
     def _runtime_watched(self) -> list[str]:
         """Entities that mean the blower is running when any of them is on."""
         t = self.thermostat
@@ -259,6 +321,17 @@ class Co2VentilationController:
     async def async_start(self) -> None:
         """Start tracking. Call after the entities have restored their state."""
         watched = [*self.sensors, self.fan_entity]
+        if self.humidifier_configured:
+            t = self.thermostat
+            watched += [
+                self.humidifier_config[CONF_OUTDOOR_TEMP],
+                self.humidifier_config[CONF_HUMIDIFIER_ENTITY],
+                *self.house_humidity_sources(),
+                *(e for e in (t[CONF_CALL_G], t[CONF_CALL_Y], t[CONF_CALL_OB], t[CONF_CALL_W2], t[CONF_CLIMATE]) if e),
+            ]
+            self._unsubs.append(
+                async_track_time_interval(self.hass, self._humidifier_tick, HUMIDIFIER_TICK)
+            )
         if self.shower_configured:
             watched += [self.shower_config[CONF_BATH_HUMIDITY], *self.house_humidity_sources()]
             if self.shower_config[CONF_EXHAUST_FAN]:
@@ -299,6 +372,10 @@ class Co2VentilationController:
 
     @callback
     def async_stop(self) -> None:
+        if self.humidifier_configured and self._humidifying:
+            # Unloading: don't leave the humidifier running with nobody watching.
+            self._humidifying = False
+            self._sync_humidifier(force=True)
         self.runtime.async_stop()
         self._cancel_pending_off()
         if self._startup_timer:
@@ -360,6 +437,10 @@ class Co2VentilationController:
                 self._we_turned_on = False
                 self._co2_on = False
                 self._hum_driving = False
+                if self._humid_fan:
+                    # Turned off while holding for the humidifier: stop.
+                    self._hold_spent = True
+                    self._humid_fan = False
                 self._target_level = None
                 self._on_since = None
                 self._cancel_pending_off()
@@ -376,6 +457,8 @@ class Co2VentilationController:
             return CALLER_REMOTE
         if self._hum_driving and not self._co2_on:
             return FAN_CALLER_SHOWER
+        if self._humid_fan and not self._co2_on:
+            return FAN_CALLER_HUMIDIFIER
         return FAN_CALLER_CO2
 
     @callback
@@ -506,10 +589,12 @@ class Co2VentilationController:
             else:
                 if self.remote_on:
                     called_by.append(CALLER_REMOTE)
-                if self._co2_on or not (self._hum_driving or self.remote_on):
+                if self._co2_on or not (self._hum_driving or self.remote_on or self._humid_fan):
                     called_by.append(CALLER_CO2)
                 if self._hum_driving:
                     called_by.append(CALLER_HUMIDITY)
+                if self._humid_fan and not (self._co2_on or self._hum_driving or self.remote_on):
+                    called_by.append(FAN_CALLER_HUMIDIFIER)
 
         # The motor runs the highest tap that's energized.
         levels = []
@@ -540,6 +625,9 @@ class Co2VentilationController:
             "co2_trigger": self.co2_trigger if we_did and self._co2_on else None,
             "humidity_diff": self.shower.diff if self.shower_configured else None,
             "shower_mode": self.shower.mode if self.shower_configured else None,
+            "humidifying": self._humidifying,
+            "humidifier_state": self.humidifier_state if self.humidifier_configured else None,
+            "humidity_target": self.humidifier_target,
         }
 
     def speed_percentage(self) -> int | None:
@@ -557,7 +645,9 @@ class Co2VentilationController:
         if self.ready:
             self._update_shower()
             self._decide_co2()
+            self._decide_humidifier()
             self._apply()
+            self._sync_humidifier()
         self._sync_trigger()
         self._update_status()
         self._notify()
@@ -592,6 +682,170 @@ class Co2VentilationController:
             self.co2_trigger = None
         elif self.co2_trigger is None:
             self.co2_trigger = self.max_source
+
+    # ----- house humidifier -----------------------------------------------
+
+    def _blower_reason(self) -> bool:
+        """Is something other than the humidifier running the blower?
+
+        Anything counts except air conditioning: the thermostat's fan, heat
+        pump or strips (defrost has W2 on), CO2, the shower, the remote, or
+        the fan turned on by hand.
+        """
+        g, y, o, w2 = (
+            self._g_call(),
+            self._call_on(CONF_CALL_Y),
+            self._call_on(CONF_CALL_OB),
+            self._call_on(CONF_CALL_W2),
+        )
+        if self._cooling_now():
+            # Air conditioning (the Nest calls G with it too): doesn't count.
+            g = False
+        if g or w2 or (y and not o):
+            return True
+        if self._co2_on or self._shower_level() or self.remote_on:
+            return True
+        # On by hand, unless it's still going off after we turned it off.
+        return self._fan_is_on() and not self._we_turned_on and not self._fan_off_pending()
+
+    def _fan_off_pending(self) -> bool:
+        return (
+            self._fan_off_sent is not None
+            and dt_util.utcnow() - self._fan_off_sent < timedelta(seconds=20)
+        )
+
+    def _thermostat_running(self) -> bool:
+        return any(self._call_on(k) for k in (CONF_CALL_G, CONF_CALL_Y, CONF_CALL_W2))
+
+    def _thermostat_blower(self) -> bool:
+        """Is a thermostat call already running the blower at medium or above?"""
+        return (
+            self._g_call()
+            or self._call_on(CONF_CALL_W2)
+            or (self._call_on(CONF_CALL_Y) and not self._call_on(CONF_CALL_OB))
+        )
+
+    def _cooling_blocks(self, now: datetime) -> bool:
+        """Air conditioning (not a defrost cycle) for HUMIDIFIER_COOLING_MIN."""
+        if not self._cooling_now():
+            self._hum_cooling_since = None
+            return False
+        if self._hum_cooling_since is None:
+            self._hum_cooling_since = now
+        return now - self._hum_cooling_since >= HUMIDIFIER_COOLING_MIN
+
+    @callback
+    def _decide_humidifier(self) -> None:
+        """Should the humidifier run, and does it need to hold the fan on?"""
+        self._humid_fan = False
+        if not self.humidifier_configured:
+            self._humidifying = False
+            return
+        now = dt_util.utcnow()
+        s = self.humidifier_settings
+        self.outdoor_temp = self._outdoor_f()
+        self.humidifier_target = target_for(self.outdoor_temp, s)
+        house = self.house_humidity()
+        reason = self._blower_reason()
+        if reason:
+            self._hold_since = None
+            self._hold_spent = False
+        elif self._humidifying and self._cooling_now() and self._thermostat_running():
+            # Y + O without W2 not long enough to be air conditioning yet
+            # (likely the start of a defrost): carry on as if the blower's
+            # still running for heat.
+            reason = True
+
+        def stop(state: str) -> None:
+            self._humidifying = False
+            self._hold_since = None
+            self.humidifier_state = state
+
+        if not self.humidifier_enabled:
+            return stop(HUM_DISABLED)
+        if house is None or self.outdoor_temp is None:
+            return stop(HUM_NO_DATA)
+        if self.outdoor_temp >= s.off_above:
+            return stop(HUM_TOO_WARM)
+        if self._cooling_blocks(now):
+            return stop(HUM_COOLING)
+
+        target = self.humidifier_target
+        if self._humidifying:
+            if house >= target:
+                return stop(HUM_SATISFIED)
+        elif house > target - ON_MARGIN:
+            return stop(HUM_SATISFIED)
+
+        if reason:
+            self._humidifying = True
+            self.humidifier_state = HUM_HUMIDIFYING
+        elif self._hold_spent:
+            return stop(HUM_SPENT)
+        elif not self._humidifying:
+            return stop(HUM_WAITING)
+        else:
+            # Whatever was running the blower stopped: hold the fan on.
+            if self._hold_since is None:
+                self._hold_since = now
+            if (now - self._hold_since).total_seconds() >= s.extra_run_minutes * 60:
+                self._hold_spent = True
+                return stop(HUM_SPENT)
+            self.humidifier_state = HUM_HOLDING
+
+        # Keep the blower at medium or above while steaming.
+        self._humid_fan = not self._thermostat_blower()
+
+    def hold_remaining(self) -> float | None:
+        """Minutes left in the extra fan run, while holding."""
+        if self._hold_since is None or self.humidifier_state != HUM_HOLDING:
+            return None
+        ran = (dt_util.utcnow() - self._hold_since).total_seconds() / 60
+        return max(self.humidifier_settings.extra_run_minutes - ran, 0.0)
+
+    @callback
+    def _sync_humidifier(self, force: bool = False) -> None:
+        """Turn the humidifier entity on or off to match."""
+        entity = self.humidifier_config[CONF_HUMIDIFIER_ENTITY]
+        if not entity or not self.humidifier_configured:
+            return
+        want = self._humidifying
+        state = self.hass.states.get(entity)
+        is_on = state is not None and state.state == STATE_ON
+        if want == is_on and not force:
+            self._hum_requested = want
+            return
+        if want == self._hum_requested and not force and state is not None:
+            # Already asked; give it a tick to change before asking again.
+            return
+        self._hum_requested = want
+        self.hass.async_create_task(
+            self.hass.services.async_call(
+                "homeassistant",
+                "turn_on" if want else "turn_off",
+                {"entity_id": entity},
+                blocking=True,
+            ),
+            eager_start=True,
+        )
+
+    @callback
+    def _humidifier_tick(self, _now: datetime) -> None:
+        # Runs the hold timer and the cooling delay, and re-sends the
+        # humidifier command if the entity didn't follow the last one.
+        self._hum_requested = None
+        self.evaluate()
+
+    @callback
+    def set_humidifier_enabled(self, enabled: bool) -> None:
+        self.humidifier_enabled = enabled
+        self.evaluate()
+
+    @callback
+    def set_humidifier_settings(self, **values: float) -> None:
+        for key, value in values.items():
+            setattr(self.humidifier_settings, key, value)
+        self.evaluate()
 
     @callback
     def _update_shower(self) -> None:
@@ -660,13 +914,25 @@ class Co2VentilationController:
             levels.append(shower)
         if self.remote_on:
             levels.append(SPEED_LEVEL.get(self.remote_speed, 1))
+        if self._humid_fan:
+            levels.append(HUMIDIFIER_FAN_LEVEL)
+        elif self._humidifying and self._we_turned_on and levels:
+            # Steaming with our vent fan running: at least medium.
+            levels.append(HUMIDIFIER_FAN_LEVEL)
         fan_on = self._fan_is_on()
 
         if levels:
             target = max(levels)
             if not fan_on:
                 self._hum_driving = bool(shower)
-                self._turn_fan(True, target)
+                if not (
+                    self._we_turned_on
+                    and self._target_level == target
+                    and self._fan_on_sent is not None
+                    and dt_util.utcnow() - self._fan_on_sent < timedelta(seconds=10)
+                ):
+                    # (Skip if we just asked and the fan hasn't reported on yet.)
+                    self._turn_fan(True, target)
             elif self._we_turned_on:
                 self._hum_driving = bool(shower)
                 if target != self._target_level:
@@ -774,6 +1040,8 @@ class Co2VentilationController:
     def _turn_fan(self, on: bool, level: int | None = None) -> None:
         if on:
             self._we_turned_on = True
+            self._fan_off_sent = None
+            self._fan_on_sent = dt_util.utcnow()
             if not self._fan_is_on():
                 self._on_since = dt_util.utcnow()
             if level is None:
@@ -783,7 +1051,9 @@ class Co2VentilationController:
             self._we_turned_on = False
             self._co2_on = False
             self._hum_driving = False
+            self._humid_fan = False
             self._target_level = None
+            self._fan_off_sent = dt_util.utcnow()
             self._cancel_pending_off()
 
         percentage = self._level_percentage(level) if on else None

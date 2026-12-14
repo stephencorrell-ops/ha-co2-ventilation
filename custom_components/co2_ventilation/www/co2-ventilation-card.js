@@ -1,7 +1,7 @@
 /* CO2 Ventilation card \u2014 ships with the co2_ventilation integration. */
 (() => {
 
-const CARD_VERSION = "0.17.2";
+const CARD_VERSION = "0.18.0";
 const PLATFORM = "co2_ventilation";
 const COLORS = ["#3987e5", "#1baf7a", "#eda100", "#eb6834", "#9085e9", "#e87ba4", "#008300", "#e66767"];
 const STATUS_TEXT = {
@@ -15,10 +15,24 @@ const STATUS_TEXT = {
 };
 const RANGES = [[6, "6 h"], [24, "24 h"], [168, "7 d"]];
 const rangeText = (h) => `Last ${RANGES.find(([x]) => x === h)?.[1].replace("7 d", "7 days").replace(" h", " hours") || h + " hours"}`;
-const SLIDER_KEYS = ["on", "off", "min", "son", "shigh", "soff", "smax"];
-const SLIDER_UNIT = { on: "ppm", off: "ppm", min: "min", son: "+%", shigh: "+%", soff: "+%", smax: "min" };
+const SLIDER_KEYS = ["on", "off", "min", "son", "shigh", "soff", "smax", "ht", "hof", "hmin", "habv", "hext"];
+// Units shown beside the sliders (the off-above temperature uses its entity's unit).
+const SLIDER_UNIT = { on: "ppm", off: "ppm", min: "min", son: "+%", shigh: "+%", soff: "+%", smax: "min", ht: "%", hof: "%", hmin: "%", hext: "min" };
 // Each setpoint section is folded into a summary row until you tap Edit.
-const SECTION_OF = { on: "co2", off: "co2", min: "co2", son: "sh", shigh: "sh", soff: "sh", smax: "sh" };
+const SECTION_OF = { on: "co2", off: "co2", min: "co2", son: "sh", shigh: "sh", soff: "sh", smax: "sh", ht: "hu", hof: "hu", hmin: "hu", habv: "hu", hext: "hu" };
+// What the house humidifier is doing (the Humidifier sensor).
+const HUMIDIFIER_TEXT = {
+  off: "Off",
+  humidifying: "Running",
+  holding: "Running, holding the fan on",
+  waiting: "Waiting for the fan",
+  satisfied: "At target",
+  too_warm: "Off, too warm outside",
+  cooling: "Off, air conditioning",
+  spent: "Extra fan run used, waiting for the fan",
+  no_data: "No reading",
+  disabled: "Off",
+};
 const FOLD_AFTER = 120; // seconds without a touch before an open section folds back up
 const SPEED_LABELS = { low: "Low", medium_low: "Med-low", medium: "Medium", medium_high: "Med-high", high: "High" };
 const SPEED_LEVEL = { low: 1, medium_low: 2, medium: 3, medium_high: 4 };
@@ -138,6 +152,13 @@ class Co2VentilationCard extends HTMLElement {
       shigh: byKey("shower_high_until", "_shower_high_until"),
       soff: byKey("shower_off_delta", "_shower_off_below"),
       smax: byKey("shower_max_run_minutes", "_shower_maximum_run"),
+      humctl: byKey("humidifier", "_humidifier_control"),
+      humst: byKey("humidifier_state", "_humidifier"),
+      ht: byKey("humidifier_target", "_base_humidity_target"),
+      hof: byKey("humidifier_offset", "_window_fog_offset"),
+      hmin: byKey("humidifier_min_target", "_lowest_humidity_target"),
+      habv: byKey("humidifier_off_above", "_humidifier_off_above"),
+      hext: byKey("humidifier_extra_run_minutes", "_humidifier_extra_fan_run"),
     };
   }
 
@@ -305,6 +326,7 @@ class Co2VentilationCard extends HTMLElement {
   .heta { flex:0 0 auto; min-width:64px; text-align:right; font-size:12px; color:var(--secondary-text-color); font-variant-numeric:tabular-nums; }
   .setpts .sum { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
   .sliders[hidden] { display:none; }
+  .curve { padding:4px 0 2px 32px; font-size:12px; }
   .val { display:flex; align-items:center; justify-content:flex-end; gap:4px; }
   .val input { width:58px; box-sizing:border-box; text-align:right; font:inherit; font-size:14px; color:var(--primary-text-color); background:var(--secondary-background-color); border:1px solid var(--divider-color); border-radius:6px; padding:4px 6px; -moz-appearance:textfield; }
   .val input::-webkit-outer-spin-button, .val input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
@@ -343,6 +365,7 @@ class Co2VentilationCard extends HTMLElement {
     ${e.remote ? `<div class="row"><ha-icon icon="mdi:remote" id="remoteicon"></ha-icon><span class="l">Remote fan</span><div class="seg" id="remote" role="group" aria-label="Remote fan">${(this._hass.states[e.remote]?.attributes?.options || ["off", ...Object.keys(SPEED_LEVEL)]).map((o) => `<button data-o="${esc(o)}">${esc(o === "off" ? "Off" : SPEED_LABELS[o] || o)}</button>`).join("")}</div></div>` : ""}
     ${e.shower ? `<div class="row"><ha-icon icon="mdi:shower-head"></ha-icon><span class="l">Shower</span><span class="grow sub" id="showersub"></span><button class="tg" id="shower" aria-label="Shower ventilation"></button></div>
     <div class="hbar" id="hbar" hidden><div class="htrack" role="meter" aria-label="Bathroom humidity above house" id="htrack"><div class="hfill" id="hfill"></div><div class="htick" id="htoff"></div><div class="htick" id="hton"></div><div class="htick" id="hthigh"></div><div class="hpeak" id="hpeak"></div></div><span class="heta" id="heta"></span></div>` : ""}
+    ${e.humctl ? `<div class="row"><ha-icon icon="mdi:air-humidifier"></ha-icon><span class="l">Humidifier</span><span class="grow sub" id="humsub"></span><button class="tg" id="humctl" aria-label="Humidifier control"></button></div>` : ""}
     <div class="setpts" id="set_co2">
       <div class="row"><ha-icon icon="mdi:tune-variant"></ha-icon><span class="l">Setpoints</span><span class="grow sub sum" id="sum_co2"></span>
         <button class="lock" id="ed_co2" aria-expanded="false" aria-controls="sl_co2" aria-label="Edit CO\u2082 setpoints"><ha-icon icon="mdi:pencil"></ha-icon><span>Edit</span></button></div>
@@ -362,12 +385,25 @@ class Co2VentilationCard extends HTMLElement {
       ${this._sliderRow("smax", "mdi:timer-stop-outline", "Max run", e.smax)}
       </div>
     </div>` : ""}
+    ${e.ht ? `<div class="setpts" id="set_hu">
+      <div class="row sec"><ha-icon icon="mdi:water-percent"></ha-icon><span class="l">Humidity</span><span class="grow sub sum" id="sum_hu"></span>
+        <button class="lock" id="ed_hu" aria-expanded="false" aria-controls="sl_hu" aria-label="Edit humidifier settings"><ha-icon icon="mdi:pencil"></ha-icon><span>Edit</span></button></div>
+      <div class="sliders" id="sl_hu" hidden>
+      ${this._sliderRow("ht", "mdi:water-percent", "Target at 30\u00b0F+", e.ht)}
+      ${this._sliderRow("hof", "mdi:window-closed-variant", "Window fog offset", e.hof)}
+      ${this._sliderRow("hmin", "mdi:water-minus", "Lowest target", e.hmin)}
+      ${this._sliderRow("habv", "mdi:thermometer-off", "Off above", e.habv)}
+      ${this._sliderRow("hext", "mdi:fan-clock", "Extra fan run", e.hext)}
+      <div class="sub curve" id="hcurve"></div>
+      </div>
+    </div>` : ""}
   </div>
   ${this._config.show_chart ? `<div class="chart"><div class="rbar"><span class="sub" id="rangetxt"></span><span class="seg" id="range" role="group" aria-label="Chart range">${RANGES.map(([h, l]) => `<button data-h="${h}">${l}</button>`).join("")}</span></div><div class="legend" id="legend"></div><div id="svg"></div></div>` : ""}
 </ha-card>`;
     const $ = (id) => this.shadowRoot.getElementById(id);
     $("auto").addEventListener("click", () => e.auto && this._call("switch", "toggle", { entity_id: e.auto }));
     $("shower")?.addEventListener("click", () => this._call("switch", "toggle", { entity_id: e.shower }));
+    $("humctl")?.addEventListener("click", () => this._call("switch", "toggle", { entity_id: e.humctl }));
     $("fan").addEventListener("click", () => {
       if (!e.fan) return;
       const pct = this._speedPercentage();
@@ -396,9 +432,9 @@ class Co2VentilationCard extends HTMLElement {
       })
     );
     this._updateRange();
-    this._open = { co2: false, sh: false };
+    this._open = { co2: false, sh: false, hu: false };
     clearTimeout(this._foldTimer);
-    for (const sec of ["co2", "sh"]) $(`ed_${sec}`)?.addEventListener("click", () => this._setOpen(sec, !this._open[sec]));
+    for (const sec of ["co2", "sh", "hu"]) $(`ed_${sec}`)?.addEventListener("click", () => this._setOpen(sec, !this._open[sec]));
     for (const key of SLIDER_KEYS) {
       const input = $(`s_${key}`);
       if (!input) continue;
@@ -476,6 +512,7 @@ class Co2VentilationCard extends HTMLElement {
     const co2 = callers.includes("co2");
     const hum = callers.includes("humidity");
     const remote = callers.includes("remote");
+    const humidHold = callers.includes("humidifier");
     const manual = callers.includes("manual") || remote;
     const how = remote ? "by remote" : "by hand";
 
@@ -483,6 +520,8 @@ class Co2VentilationCard extends HTMLElement {
     if (thermo && (co2 || hum)) what += " + ventilating";
     else if (thermo && manual) what += " + fan on";
     else if (key === "ventilating" && hum && !co2) what = "Clearing shower humidity";
+    else if (key === "ventilating" && humidHold) what = "Humidifying";
+    if (a.humidifying && what !== "Humidifying") what += " + humidifying";
 
     // The room that started the CO2 run (falls back to the highest reading on
     // an older integration), and its reading now.
@@ -501,6 +540,14 @@ class Co2VentilationCard extends HTMLElement {
     else if (co2) who = [`Called by ${co2Txt}`];
     else if (manual) who = [`Turned on ${how}`, "CO\u2082 won't turn it off"];
     else who = ["Nothing calling", `CO\u2082 under ${Math.round(onSetpoint)} ppm`];
+    if (a.humidifying) {
+      const hs = hass.states[e.humst]?.attributes || {};
+      if (humidHold && names.length <= 1) {
+        const hold = hs.hold_remaining_min;
+        who = [Number.isFinite(hold) ? `Holding the fan on \u00b7 ${hold} min left` : "Holding the fan on"];
+      }
+      if (Number.isFinite(hs.house_humidity) && Number.isFinite(hs.target)) who.push(`house ${Math.round(hs.house_humidity)}%, target ${Math.round(hs.target)}%`);
+    }
     const whoTxt = who.filter(Boolean).join(" \u00b7 ");
 
     const color = ACTIVITY[key].color;
@@ -584,7 +631,7 @@ class Co2VentilationCard extends HTMLElement {
     const a = this._hass.states[entityId]?.attributes || {};
     return `<div class="row"><ha-icon icon="${icon}"></ha-icon><span class="l">${label}</span>
       <input type="range" id="s_${key}" min="${a.min ?? 0}" max="${a.max ?? 100}" step="${a.step ?? 1}">
-      <span class="val"><input type="number" id="v_${key}" inputmode="numeric" min="${a.min ?? 0}" max="${a.max ?? 100}" step="${a.step ?? 1}" aria-label="${label}"><span>${SLIDER_UNIT[key] || "ppm"}</span></span></div>`;
+      <span class="val"><input type="number" id="v_${key}" inputmode="numeric" min="${a.min ?? 0}" max="${a.max ?? 100}" step="${a.step ?? 1}" aria-label="${label}"><span>${SLIDER_UNIT[key] || a.unit_of_measurement || ""}</span></span></div>`;
   }
 
   _update() {
@@ -677,6 +724,32 @@ class Co2VentilationCard extends HTMLElement {
       return v == null ? d : Math.round(v);
     };
     if ($("sum_co2")) $("sum_co2").textContent = `On ${r("on", "\u2014")} \u00b7 off ${r("off", "\u2014")} ppm \u00b7 min ${r("min", "\u2014")} min`;
+    if ($("humctl")) {
+      const ctlOn = hass.states[e.humctl]?.state === "on";
+      $("humctl").classList.toggle("on", ctlOn);
+      const hs = hass.states[e.humst];
+      const ha = hs?.attributes || {};
+      const pct = (v) => (Number.isFinite(v) ? `${Math.round(v)}%` : "");
+      const hold = ha.hold_remaining_min;
+      const parts = [
+        ctlOn ? HUMIDIFIER_TEXT[hs?.state] || hs?.state || "" : "Control off",
+        Number.isFinite(ha.house_humidity) ? `house ${pct(ha.house_humidity)}` : "",
+        hs?.state === "holding" && Number.isFinite(hold) ? `${hold} min left` : "",
+      ];
+      $("humsub").textContent = parts.filter(Boolean).join(" \u00b7 ");
+    }
+    if ($("sum_hu")) {
+      const ha = hass.states[e.humst]?.attributes || {};
+      const tu = hass.states[e.habv]?.attributes?.unit_of_measurement || "\u00b0F";
+      const out = Number.isFinite(ha.outdoor_temperature) ? ` at ${Math.round(ha.outdoor_temperature)}\u00b0F out` : "";
+      $("sum_hu").textContent = `Target ${Number.isFinite(ha.target) ? Math.round(ha.target) + "%" : "\u2014"}${out} \u00b7 off above ${r("habv", "\u2014")}${tu.replace(/^\u00b0?/, "\u00b0")}`;
+      // The curve, from the current settings (same math as the integration).
+      const t = this._num(e.ht), o = this._num(e.hof) ?? 0, lo = this._num(e.hmin) ?? 0;
+      if (t != null && $("hcurve")) {
+        const at = (f) => Math.round(Math.max(t + o - Math.max(30 - f, 0) * 0.5, lo));
+        $("hcurve").textContent = [30, 20, 10, 0, -10].map((f) => `${f}\u00b0F ${at(f)}%`).join(" \u00b7 ");
+      }
+    }
     if ($("sum_sh")) $("sum_sh").textContent = `On +${r("son", "\u2014")}% \u00b7 high +${r("shigh", "\u2014")}% \u00b7 off +${r("soff", "\u2014")}% \u00b7 max ${r("smax", "\u2014")} min`;
 
     const legend = $("legend");
@@ -817,14 +890,18 @@ const FAN_SPEEDS = ["low", "medium_low", "medium", "medium_high", "high"];
 // light and dark themes alike.
 const SPEED_MIX = { low: 22, medium_low: 38, medium: 55, medium_high: 74, high: 95 };
 const SPEED_COLOR = Object.fromEntries(Object.entries(SPEED_MIX).map(([k, p]) => [k, `color-mix(in srgb, var(--primary-text-color) ${p}%, transparent)`]));
-const MODE_COLOR = { heat: "#eb6834", strips: "#e34948", cool: "#2a78d6", fan: "#888780", vent: "#1baf7a", remote: "#6250d6", hand: "#6250d6" };
-const MODE_LABEL = { heat: "Heat pump", strips: "Heat strips", cool: "Cooling", fan: "Fan only", vent: "CO₂ ventilation", remote: "Fan on by remote", hand: "Fan on by hand" };
-const MODE_LANE = { heat: "Heat", strips: "Strips", cool: "Cool", speed: "Fan speed", vent: "Vent", remote: "Remote" };
+const MODE_COLOR = { heat: "#eb6834", strips: "#e34948", cool: "#2a78d6", fan: "#888780", vent: "#1baf7a", remote: "#6250d6", hand: "#6250d6", humid: "#3aa9d6" };
+const MODE_LABEL = { heat: "Heat pump", strips: "Heat strips", cool: "Cooling", fan: "Fan only", vent: "CO₂ ventilation", remote: "Fan on by remote", hand: "Fan on by hand", humid: "Humidifier" };
+const MODE_LANE = { heat: "Heat", strips: "Strips", cool: "Cool", speed: "Fan speed", vent: "Vent", remote: "Remote", humid: "Humid" };
+// Humidifier sensor states that mean it's running.
+const HUMID_RUNNING = ["humidifying", "holding"];
 const laneOf = (m) => (m === "hand" ? "remote" : m);
 // Which lane a running ventilation fan goes in, from the Fan turned on by
 // sensor (or, before it existed, the status sensor's "manual").
+// A fan held on only for the humidifier isn't ventilation: no Vent lane (the
+// Humid lane and the Fan speed lane show it).
 const ventKind = (caller, status) =>
-  caller === "remote" ? "remote" : caller === "manual" ? "hand" : caller ? "vent" : status === "manual" ? "hand" : "vent";
+  caller === "humidifier" ? null : caller === "remote" ? "remote" : caller === "manual" ? "hand" : caller ? "vent" : status === "manual" ? "hand" : "vent";
 
 // Decide what the system is doing from the 24 V calls (O is on in cooling).
 // Y + O + W2 is a defrost cycle (heat pump reversed, strips on), not cooling.
@@ -924,6 +1001,8 @@ class Co2ThermostatCard extends HTMLElement {
       activity: byKey("hvac_activity"),
       caller: byKey("fan_caller"),
       fspeed: byKey("fan_speed"),
+      humst: byKey("humidifier_state"),
+      htarget: byKey("humidity_target"),
       on: byKey("on_setpoint"),
       off: byKey("off_setpoint"),
       filter: byKey("filter_runtime"),
@@ -993,7 +1072,7 @@ class Co2ThermostatCard extends HTMLElement {
     this._e = e;
     const end = new Date();
     const start = new Date(end.getTime() - this._hours * 3600 * 1000);
-    const plain = [e.g, e.y, e.o, e.w2, e.vent, e.caller, e.fspeed, e.status, e.temp, e.hum, e.highest].filter(Boolean);
+    const plain = [e.g, e.y, e.o, e.w2, e.vent, e.caller, e.fspeed, e.humst, e.htarget, e.status, e.temp, e.hum, e.highest].filter(Boolean);
     const ws = (ids, attrs) =>
       this._hass.callWS({
         type: "history/history_during_period",
@@ -1103,6 +1182,24 @@ class Co2ThermostatCard extends HTMLElement {
       const last = out[out.length - 1];
       if (last && last.sp === p.s && last.b === a) last.b = b;
       else out.push({ sp: p.s, a, b });
+    });
+    return out;
+  }
+
+  // Humidifier runs from the Humidifier sensor's history: [{ a, b }].
+  _humidSegments() {
+    const h = this._history, e = this._e;
+    const pts = (e?.humst && h?.data?.[e.humst]) || [];
+    const end = Math.max(h?.end || 0, Date.now());
+    const out = [];
+    pts.forEach((p, i) => {
+      if (!HUMID_RUNNING.includes(p.s)) return;
+      const a = Math.max(p.t, h.start);
+      const b = i + 1 < pts.length ? pts[i + 1].t : end;
+      if (b <= a) return;
+      const last = out[out.length - 1];
+      if (last && last.b === a) last.b = b;
+      else out.push({ a, b });
     });
     return out;
   }
@@ -1301,7 +1398,7 @@ class Co2ThermostatCard extends HTMLElement {
   }
 
   _legend() {
-    const modes = LEGEND_MODES.map((m) => `<span><i style="background:${MODE_COLOR[m]}"></i>${esc(m === "remote" ? "Remote or by hand" : this._ml(m))}</span>`).join("");
+    const modes = [...LEGEND_MODES, ...(this._e?.humst ? ["humid"] : [])].map((m) => `<span><i style="background:${MODE_COLOR[m]}"></i>${esc(m === "remote" ? "Remote or by hand" : this._ml(m))}</span>`).join("");
     const speeds = this._e?.fspeed ? `<span>Fan speed ${FAN_SPEEDS.map((sp) => `<i style="background:${SPEED_COLOR[sp]}" title="${SPEED_LABELS[sp]}"></i>`).join("")} low to high</span>` : "";
     return modes + speeds;
   }
@@ -1332,8 +1429,10 @@ class Co2ThermostatCard extends HTMLElement {
     const pill = $("pill");
     const defrost = this._on(e.y) && this._on(e.o) && this._on(e.w2);
     const extra = ventKey && ventKey !== "vent" ? ` + ${ventKey === "remote" ? "remote" : "fan by hand"}` : "";
-    const label = defrost ? "Defrost, heat strips on" : main.length ? main.map((m) => this._ml(m)).join(" + ") + extra : vent ? MODE_LABEL[ventKey] : "Idle";
-    const color = MODE_COLOR[main[0] || ventKey || ""];
+    const humidOn = HUMID_RUNNING.includes(hass.states[e.humst]?.state);
+    let label = defrost ? "Defrost, heat strips on" : main.length ? main.map((m) => this._ml(m)).join(" + ") + extra : vent ? MODE_LABEL[ventKey] : humidOn ? "Humidifying" : "Idle";
+    if (humidOn && label !== "Humidifying") label += " + humidifying";
+    const color = MODE_COLOR[main[0] || ventKey || (humidOn ? "humid" : "")];
     const spNow = this._speedNow();
     pill.textContent = spNow ? `${label} \u00b7 ${SPEED_LABELS[spNow]}` : label;
     pill.style.background = color ? `${color}26` : "";
@@ -1435,20 +1534,27 @@ class Co2ThermostatCard extends HTMLElement {
       co2: nowAdd(co2, this._num(e.highest)),
     };
 
-    // Six 13-px activity lanes, then the three panels and the time axis.
-    const P = 13; // shift below the sixth (Remote) lane
+    // 13-px activity lanes, then the three panels and the time axis.
+    const lanes = e.humst ? [...LANES, "humid"] : LANES;
+    const P = 13 * (lanes.length - 5); // panels shift down for lanes past the fifth
     let svg = `<svg viewBox="0 0 ${W} ${430 + P}" width="100%" role="img" aria-label="Thermostat activity over the last ${this._hours} hours, with temperature, humidity and CO2 below on the same time axis">`;
 
     // Activity lanes
     svg += `<text x="${L}" y="11">Activity</text>`;
     const speedSegs = this._speedSegments();
     this._speedSegs = speedSegs;
-    LANES.forEach((m, i) => {
+    const humidSegs = this._humidSegments();
+    this._humidSegs = humidSegs;
+    lanes.forEach((m, i) => {
       const y0 = 18 + i * 13;
       svg += `<text x="${L - 6}" y="${y0 + 9}" text-anchor="end">${MODE_LANE[m]}</text>`;
       svg += `<rect x="${L}" y="${y0 + 1}" width="${W - L - R}" height="10" rx="2" fill="var(--divider-color)" opacity=".45"/>`;
       if (m === "speed") {
         for (const s of speedSegs) svg += `<rect x="${x(s.a).toFixed(1)}" y="${y0 + 1}" width="${Math.max(1.5, x(s.b) - x(s.a)).toFixed(1)}" height="10" rx="2" style="fill:${SPEED_COLOR[s.sp]}"><title>${SPEED_LABELS[s.sp]}</title></rect>`;
+        return;
+      }
+      if (m === "humid") {
+        for (const s of humidSegs) svg += `<rect x="${x(s.a).toFixed(1)}" y="${y0 + 1}" width="${Math.max(1.5, x(s.b) - x(s.a)).toFixed(1)}" height="10" rx="2" fill="${MODE_COLOR.humid}"/>`;
         return;
       }
       for (const s of segs) if (laneOf(s.m) === m) svg += `<rect x="${x(s.a).toFixed(1)}" y="${y0 + 1}" width="${Math.max(1.5, x(s.b) - x(s.a)).toFixed(1)}" height="10" rx="2" fill="${MODE_COLOR[m]}"/>`;
@@ -1461,7 +1567,10 @@ class Co2ThermostatCard extends HTMLElement {
     if (setLo.length && setHi.length) setSeries.push([setLo, "#eb6834"], [setHi, "#2a78d6"]);
     else if (setOne.length) setSeries.push([setOne, "#888780"]);
     svg += this._panel(`Temperature (${u})`, this._lines.temp, 106 + P, 72, "#eb6834", segs, x, start, end, setSeries, 1);
-    svg += this._panel("Humidity (%)", this._lines.hum, 204 + P, 60, "#2a78d6", segs, x, start, end, [], 0);
+    // The humidifier's target, dashed, when it has history.
+    const target = e.htarget ? num(e.htarget) : [];
+    const humSeries = target.length ? [[nowAdd(target, this._num(e.htarget)), "#2a78d6"]] : [];
+    svg += this._panel("Humidity (%)", this._lines.hum, 204 + P, 60, "#2a78d6", segs, x, start, end, humSeries, 0);
     if (on != null) setRefs.push([on, "#d03b3b", `On ${Math.round(on)}`]);
     if (off != null) setRefs.push([off, "#0ca30c", `Off ${Math.round(off)}`]);
     svg += this._panel("Highest CO₂ (ppm)", this._lines.co2, 290 + P, 92, "#1baf7a", segs, x, start, end, [], 0, setRefs);
@@ -1492,7 +1601,8 @@ class Co2ThermostatCard extends HTMLElement {
     const totals = {};
     for (const s of segs) totals[laneOf(s.m)] = (totals[laneOf(s.m)] || 0) + (s.b - s.a);
     // Remote shows only when it ran in this window, to keep the row short.
-    const show = ["heat", "strips", "cool", "vent", ...(totals.remote ? ["remote"] : [])];
+    if (e.humst) totals.humid = humidSegs.reduce((n, s) => n + (s.b - s.a), 0);
+    const show = ["heat", "strips", "cool", "vent", ...(totals.remote ? ["remote"] : []), ...(e.humst ? ["humid"] : [])];
     const tot = this.shadowRoot.getElementById("totals");
     if (tot) tot.style.setProperty("--cols", show.length);
     if (tot) tot.innerHTML = show.map((m) => `<div><div class="n"><i style="background:${MODE_COLOR[m]}"></i>${esc(m === "remote" ? "Remote / by hand" : this._ml(m))}</div><div class="v">${fmtDur(totals[m] || 0)}</div></div>`).join("");
@@ -1577,6 +1687,7 @@ class Co2ThermostatCard extends HTMLElement {
     };
     const modes = (this._segs || []).filter((s) => s.a <= t && s.b > t).map((s) => this._ml(s.m));
     const sp = (this._speedSegs || []).find((s) => s.a <= t && s.b > t)?.sp;
+    if ((this._humidSegs || []).some((s) => s.a <= t && s.b > t)) modes.push("humidifying");
     const tv = near(this._lines.temp), hv = near(this._lines.hum), cv = near(this._lines.co2);
     const d = new Date(t);
     const when = this._hours > 24 ? d.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });

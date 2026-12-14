@@ -9,7 +9,12 @@ from homeassistant.components.number import (
     NumberMode,
     RestoreNumber,
 )
-from homeassistant.const import CONCENTRATION_PARTS_PER_MILLION, PERCENTAGE, UnitOfTime
+from homeassistant.const import (
+    CONCENTRATION_PARTS_PER_MILLION,
+    PERCENTAGE,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 try:
@@ -32,6 +37,13 @@ from .const import (
 )
 from .controller import Co2VentilationController
 from .entity import Co2VentilationEntity
+from .humidifier import (
+    DEFAULT_EXTRA_RUN,
+    DEFAULT_MIN_TARGET,
+    DEFAULT_OFF_ABOVE,
+    DEFAULT_OFFSET,
+    DEFAULT_TARGET,
+)
 from .humidity import (
     DEFAULT_HIGH_UNTIL,
     DEFAULT_MAX_RUN,
@@ -103,6 +115,8 @@ async def async_setup_entry(
         entities += [ShowerNumber(controller, spec) for spec in SHOWER_SPECS]
         if controller.shower_config.get("exhaust_fan"):
             entities.append(ShowerNumber(controller, EXHAUST_SPEC))
+    if controller.humidifier_configured:
+        entities += [HumidifierNumber(controller, spec) for spec in HUMIDIFIER_SPECS]
     async_add_entities(entities)
 
 
@@ -265,3 +279,87 @@ class ShowerNumber(Co2VentilationEntity, RestoreNumber):
                 translation_key="shower_off_too_high",
             )
         self.controller.set_shower_settings(**{key: value})
+
+
+# House humidifier: target curve, offset, limits and the extra fan run.
+HUMIDIFIER_SPECS = (
+    _Spec(
+        key="target",
+        default=DEFAULT_TARGET,
+        min_value=20,
+        max_value=55,
+        step=1,
+        unit=PERCENTAGE,
+        device_class=NumberDeviceClass.HUMIDITY,
+        icon="mdi:water-percent",
+    ),
+    _Spec(
+        key="offset",
+        default=DEFAULT_OFFSET,
+        min_value=-15,
+        max_value=10,
+        step=1,
+        unit=PERCENTAGE,
+        device_class=None,
+        icon="mdi:window-closed-variant",
+    ),
+    _Spec(
+        key="min_target",
+        default=DEFAULT_MIN_TARGET,
+        min_value=10,
+        max_value=40,
+        step=1,
+        unit=PERCENTAGE,
+        device_class=NumberDeviceClass.HUMIDITY,
+        icon="mdi:water-minus",
+    ),
+    _Spec(
+        key="off_above",
+        default=DEFAULT_OFF_ABOVE,
+        min_value=30,
+        max_value=75,
+        step=1,
+        unit=UnitOfTemperature.FAHRENHEIT,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        icon="mdi:thermometer-off",
+    ),
+    _Spec(
+        key="extra_run_minutes",
+        default=DEFAULT_EXTRA_RUN,
+        min_value=0,
+        max_value=180,
+        step=5,
+        unit=UnitOfTime.MINUTES,
+        device_class=NumberDeviceClass.DURATION,
+        icon="mdi:fan-clock",
+    ),
+)
+
+
+class HumidifierNumber(Co2VentilationEntity, RestoreNumber):
+    """A humidifier setting."""
+
+    _attr_mode = NumberMode.SLIDER
+
+    def __init__(self, controller: Co2VentilationController, spec: _Spec) -> None:
+        super().__init__(controller, f"humidifier_{spec.key}")
+        self._spec = spec
+        self._attr_native_min_value = spec.min_value
+        self._attr_native_max_value = spec.max_value
+        self._attr_native_step = spec.step
+        self._attr_native_unit_of_measurement = spec.unit
+        self._attr_device_class = spec.device_class
+        self._attr_icon = spec.icon
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_number_data()
+        if last is not None and last.native_value is not None:
+            setattr(self.controller.humidifier_settings, self._spec.key, last.native_value)
+
+    @property
+    def native_value(self) -> float:
+        return getattr(self.controller.humidifier_settings, self._spec.key)
+
+    async def async_set_native_value(self, value: float) -> None:
+        self.controller.set_humidifier_settings(**{self._spec.key: value})
