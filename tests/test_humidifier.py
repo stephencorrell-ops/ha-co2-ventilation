@@ -221,3 +221,25 @@ async def test_control_switch_off(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert _state(hass) == "disabled"
     assert not _on(hass, HUM)
+
+
+async def test_fan_on_by_hand_is_raised_then_put_back(hass: HomeAssistant, freezer) -> None:
+    await _setup(hass)
+    _fan(hass, True, 25)
+    await hass.async_block_till_done()
+    assert _on(hass, HUM)
+    assert hass.states.get(FAN).attributes["percentage"] == 75
+    assert hass.states.get("sensor.co2_ventilation_fan_turned_on_by").state == "manual"
+    await _advance(hass, freezer, 5)
+    await _house(hass, 36)
+    assert not _on(hass, HUM)
+    assert _on(hass, FAN)
+    assert hass.states.get(FAN).attributes["percentage"] == 25
+
+
+async def test_faster_fan_by_hand_is_left_alone(hass: HomeAssistant) -> None:
+    await _setup(hass)
+    _fan(hass, True, 100)
+    await hass.async_block_till_done()
+    await _house(hass, 36)
+    assert hass.states.get(FAN).attributes["percentage"] == 100

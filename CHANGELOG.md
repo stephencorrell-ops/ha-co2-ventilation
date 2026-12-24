@@ -4,6 +4,15 @@ All notable changes to CO2 Ventilation. Newest first.
 
 After updating in HACS, restart Home Assistant and refresh your dashboard (close and reopen the app on a phone or tablet) so the new card loads.
 
+## 0.18.1
+
+- Fix: the fan could be left running after a Home Assistant restart.
+  - If the fan wasn't connected yet when the startup check ran, the check's "off" was lost and the fan then looked like it was turned on by hand. Now it's turned off as soon as it connects, unless something needs it.
+  - With Auto ventilation off, the startup check skipped the fan, so a remote or timed run that the restart cut short never ended. Now the check turns the fan off either way.
+  - If the fan is still on 30 seconds after being told to turn off, it's told again, up to 5 times.
+- Fix: a fan that drops off the network mid-run and comes back is no longer mistaken for one turned on by hand.
+- Fix: a fan turned on by hand below medium is raised to medium while the humidifier steams, then put back to the speed you gave it.
+
 ## 0.18.0
 
 - New optional **House humidifier** control (under Configure): pick the switch or relay that turns the humidifier on and an outdoor temperature sensor.

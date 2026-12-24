@@ -114,6 +114,9 @@ COOLING_MIN = timedelta(minutes=10)
 # a defrost cycle can energize O a moment before W2.
 HUMIDIFIER_COOLING_MIN = timedelta(minutes=5)
 HUMIDIFIER_TICK = timedelta(seconds=30)
+# If the fan is still on this long after we turned it off, ask again.
+OFF_RETRY_SECONDS = 30
+OFF_RETRIES = 5
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -181,6 +184,13 @@ class Co2VentilationController:
         self._hum_requested: bool | None = None
         self._fan_off_sent: datetime | None = None
         self._fan_on_sent: datetime | None = None
+        # Last on/off the fan really reported (None = not heard from yet).
+        # Kept while it's unavailable, so a dropped connection doesn't look
+        # like someone turning the fan off.
+        self._fan_was_on: bool | None = None
+        # The speed a fan turned on by hand had before the humidifier raised it.
+        self._hand_level: int | None = None
+        self._off_retry: CALLBACK_TYPE | None = None
         self._pending_off: CALLBACK_TYPE | None = None
         self._startup_timer: CALLBACK_TYPE | None = None
         self._unsubs: list[CALLBACK_TYPE] = []
@@ -351,6 +361,8 @@ class Co2VentilationController:
             )
         )
 
+        if self._fan_available():
+            self._fan_was_on = self._fan_is_on()
         if self.hass.state is CoreState.running:
             # Integration added or reloaded while Home Assistant is running:
             # adopt whatever the fan is doing now.
@@ -359,6 +371,9 @@ class Co2VentilationController:
                 self._we_turned_on = True
                 self._co2_on = True
                 self._on_since = fan.last_changed
+            elif not self._fan_available():
+                # Not connected yet: if it turns out to be on, it's ours.
+                self._we_turned_on = True
             self.ready = True
             self.evaluate()
         else:
@@ -378,6 +393,7 @@ class Co2VentilationController:
             self._sync_humidifier(force=True)
         self.runtime.async_stop()
         self._cancel_pending_off()
+        self._cancel_off_retry()
         if self._startup_timer:
             self._startup_timer()
             self._startup_timer = None
@@ -406,9 +422,16 @@ class Co2VentilationController:
         if self._co2_on:
             _LOGGER.debug("Startup: CO2 %s is high, fan on", self.max_co2)
             self._we_turned_on = False  # take it over below
-        if self._co2_on or self._shower_level() or self.remote_on:
+        if not self._fan_available():
+            # Not connected yet. Treat it as ours, so when it reports on it's
+            # run at the right speed, or turned off if nothing needs it.
+            _LOGGER.debug("Startup: fan not available yet")
+            self._we_turned_on = True
+        elif self._co2_on or self._shower_level() or self.remote_on:
             self._apply(force=True)
-        elif self.auto_enabled:
+        else:
+            # Whatever had it on (a remote, a timer, the humidifier) was
+            # forgotten in the restart, so nothing else would turn it off.
             _LOGGER.debug("Startup: defaulting fan off")
             self._turn_fan(False)
         self._update_status()
@@ -422,11 +445,23 @@ class Co2VentilationController:
         new_state = event.data["new_state"]
         old_state = event.data["old_state"]
 
-        if entity_id == self.fan_entity:
-            was_on = old_state is not None and old_state.state == STATE_ON
-            is_on = new_state is not None and new_state.state == STATE_ON
+        if (
+            entity_id == self.fan_entity
+            and new_state is not None
+            and new_state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+        ):
+            # (While the fan is unavailable nothing is known to have changed.)
+            was_on, is_on = self._fan_was_on, new_state.state == STATE_ON
+            self._fan_was_on = is_on
+            if not is_on:
+                self._cancel_off_retry()
+                self._hand_level = None
             if is_on and not was_on:
                 self._on_since = new_state.last_changed
+            elif not was_on and not is_on:
+                if old_state is None or old_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+                    # Connected, and it was off all along: nothing to take over.
+                    self._we_turned_on = False
             elif was_on and not is_on:
                 # Turned off (by hand or anything else): the remote request
                 # ends too, so the Remote fan switch goes off with it.
@@ -481,6 +516,10 @@ class Co2VentilationController:
     def _fan_is_on(self) -> bool:
         state = self.hass.states.get(self.fan_entity)
         return state is not None and state.state == STATE_ON
+
+    def _fan_available(self) -> bool:
+        state = self.hass.states.get(self.fan_entity)
+        return state is not None and state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
 
     def _fan_speed_count(self) -> int:
         """How many speeds the fan has (0 = not a multi-speed fan)."""
@@ -906,6 +945,8 @@ class Co2VentilationController:
     @callback
     def _apply(self, force: bool = False) -> None:
         """Run the fan at the highest speed anything wants, or turn it off."""
+        if not self._fan_available():
+            return  # Its next report brings us back here.
         levels: list[int] = []
         if self._co2_on:
             levels.append(SPEED_LEVEL.get(self.speed, 1))
@@ -951,11 +992,34 @@ class Co2VentilationController:
                 self._we_turned_on = True
                 self._hum_driving = bool(shower)
                 self._set_level(target)
-            # Otherwise a fan someone turned on by hand is left as it is.
+            # Otherwise a fan someone turned on by hand is left as it is,
+            # except that the humidifier needs it at medium (below).
         elif fan_on and self._we_turned_on:
             self._turn_fan(False)
         else:
             self._hum_driving = False
+        self._apply_hand_speed()
+
+    @callback
+    def _apply_hand_speed(self) -> None:
+        """Raise a fan turned on by hand to medium while steaming, then put
+        it back to the speed it had. It stays a by-hand run throughout."""
+        if self._we_turned_on or not self._fan_is_on():
+            self._hand_level = None
+            return
+        level = self._fan_level()
+        if level is None:
+            return
+        raised = min(HUMIDIFIER_FAN_LEVEL, self._fan_speed_count())
+        if self._humid_fan:
+            if level < raised:
+                self._hand_level = level
+                self._send_level(raised)
+        elif self._hand_level is not None:
+            # Back to their speed, unless they've picked another one since.
+            if level == raised:
+                self._send_level(self._hand_level)
+            self._hand_level = None
 
     @callback
     def _apply_exhaust(self) -> None:
@@ -1023,6 +1087,10 @@ class Co2VentilationController:
     @callback
     def _set_level(self, level: int) -> None:
         self._target_level = level
+        self._send_level(level)
+
+    @callback
+    def _send_level(self, level: int) -> None:
         percentage = self._level_percentage(level)
         if percentage is None:
             return
@@ -1037,8 +1105,35 @@ class Co2VentilationController:
         )
 
     @callback
-    def _turn_fan(self, on: bool, level: int | None = None) -> None:
+    def _cancel_off_retry(self) -> None:
+        if self._off_retry is not None:
+            self._off_retry()
+            self._off_retry = None
+
+    @callback
+    def _check_off(self, tries: int) -> None:
+        """The fan was told to turn off: ask again if it's still on."""
+
+        @callback
+        def check(_now: datetime) -> None:
+            self._off_retry = None
+            if self._we_turned_on or not self._fan_was_on:
+                return
+            if self._fan_is_on():
+                _LOGGER.debug("Fan still on after turning it off, asking again")
+                self._turn_fan(False, tries=tries - 1)
+            else:
+                # Dropped off the network: turn it off when it's back.
+                self._we_turned_on = True
+
+        self._cancel_off_retry()
+        if tries > 0:
+            self._off_retry = async_call_later(self.hass, OFF_RETRY_SECONDS, check)
+
+    @callback
+    def _turn_fan(self, on: bool, level: int | None = None, tries: int = OFF_RETRIES) -> None:
         if on:
+            self._cancel_off_retry()
             self._we_turned_on = True
             self._fan_off_sent = None
             self._fan_on_sent = dt_util.utcnow()
@@ -1055,6 +1150,8 @@ class Co2VentilationController:
             self._target_level = None
             self._fan_off_sent = dt_util.utcnow()
             self._cancel_pending_off()
+            if self._fan_is_on():
+                self._check_off(tries)
 
         percentage = self._level_percentage(level) if on else None
         if percentage is not None:

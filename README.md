@@ -6,7 +6,7 @@ Runs your HVAC fan (or any switch, fan, or input boolean) when indoor CO2 gets h
 - **Minimum run time**, so the fan doesn't short-cycle (default 20 min)
 - **Auto ventilation** switch to turn the routine on or off without touching the fan
 - **Ventilation speed** (Low, Medium-low, Medium, Medium-high; default Low) for multi-speed fans, so CO2 ventilation can run quietly instead of at full speed
-- **Safe restarts**: after Home Assistant starts, it waits for your sensors to report (default 2 min), then turns the fan off unless CO2 is already above the on setpoint
+- **Safe restarts**: after Home Assistant starts, it waits for your sensors to report (default 2 min), then turns the fan off unless CO2 is already above the on setpoint (or a shower needs it), even if Auto ventilation is off or the fan was on by hand. A fan that connects later than that is handled when it connects
 - **Highest CO2** and **Status** sensors for your dashboard
 - **Fan runtime**: hours since the last filter change (with a reset button) and a lifetime total
 - **Thermostat history card** showing what the thermostat is doing, with temperature, humidity and CO2
@@ -38,7 +38,7 @@ To change sensors, the fan, or the startup delay later, use **Configure** on the
 
 ## Ventilation speed
 
-If the fan you pick is a multi-speed `fan` entity (for example an ESPHome fan with `speed_count: 4`), auto ventilation turns it on at the **Ventilation speed**: Low (speed 1) by default, or Medium-low (2), Medium (3) or Medium-high (4). On a fan with fewer speeds, a higher choice runs at its top speed. Changing the speed while auto ventilation is running the fan applies right away. A fan you turned on by hand keeps the speed you gave it. With a switch or input boolean, the speed setting has no effect and the fan simply turns on.
+If the fan you pick is a multi-speed `fan` entity (for example an ESPHome fan with `speed_count: 4`), auto ventilation turns it on at the **Ventilation speed**: Low (speed 1) by default, or Medium-low (2), Medium (3) or Medium-high (4). On a fan with fewer speeds, a higher choice runs at its top speed. Changing the speed while auto ventilation is running the fan applies right away. A fan you turned on by hand keeps the speed you gave it, except that the humidifier raises it to medium while it steams and then puts it back. With a switch or input boolean, the speed setting has no effect and the fan simply turns on.
 
 ## Entities
 
