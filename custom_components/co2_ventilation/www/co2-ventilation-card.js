@@ -1,7 +1,7 @@
 /* CO2 Ventilation card \u2014 ships with the co2_ventilation integration. */
 (() => {
 
-const CARD_VERSION = "0.19.0";
+const CARD_VERSION = "0.19.1";
 const PLATFORM = "co2_ventilation";
 const COLORS = ["#3987e5", "#1baf7a", "#eda100", "#eb6834", "#9085e9", "#e87ba4", "#008300", "#e66767"];
 const STATUS_TEXT = {
@@ -713,6 +713,7 @@ class Co2VentilationCard extends HTMLElement {
     $("firectl").classList.toggle("on", on);
     $("firectl").setAttribute("aria-pressed", on ? "true" : "false");
     let what = FIREPLACE_TEXT[st?.state] || st?.state || "";
+    if (st?.state === "waiting" && Number.isFinite(a.start_in_min)) what = a.start_in_min > 0 ? `Warming, fan starts in ${a.start_in_min} min` : "Warming, starting the fan";
     const x = a.above_usual;
     if (Number.isFinite(x) && ["watching", "waiting", "running", "stopped", "too_warm"].includes(st?.state)) what += ` \u00b7 room ${degDiff(x)} vs usual`;
     $("fisum").textContent = this._fireOpen ? "" : what;

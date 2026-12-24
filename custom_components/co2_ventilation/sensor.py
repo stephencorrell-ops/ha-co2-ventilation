@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import ceil
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -396,7 +397,9 @@ class FireplaceSensor(Co2VentilationEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         c = self.controller
+        start_in = c.fire.start_in(dt_util.utcnow())
         return {
+            "start_in_min": ceil(start_in) if start_in is not None else None,
             "room": c.fire.room,
             "above_usual": c.fire.excess,
             "outdoor_average": c.fire_outdoor,

@@ -133,6 +133,13 @@ class Fireplace:
             self.active = self._stopped = False
             self._over_since = self._lost_since = None
 
+    def start_in(self, now: datetime) -> float | None:
+        """Minutes until the fan starts, while waiting for the warmth to last."""
+        if self.state != FIRE_WAITING or self._over_since is None:
+            return None
+        waited = (now - self._over_since).total_seconds() / 60
+        return max(self.settings.hold_minutes - waited, 0.0)
+
     def stop_by_hand(self) -> None:
         """Turned off by hand: stay off until the room is back near usual."""
         if self.active:

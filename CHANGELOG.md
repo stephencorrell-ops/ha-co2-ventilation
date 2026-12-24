@@ -4,6 +4,10 @@ All notable changes to CO2 Ventilation. Newest first.
 
 After updating in HACS, restart Home Assistant and refresh your dashboard (close and reopen the app on a phone or tablet) so the new card loads.
 
+## 0.19.1
+
+- CO2 card: while the fireplace room is warming up, Fireplace On counts down to the fan starting, for example "Warming, fan starts in 6 min". The Fireplace sensor has it as `start_in_min`.
+
 ## 0.19.0
 
 - New optional **Fireplace On** (under Configure): runs the house fan when the room with the fireplace gets warmer than usual compared with the rest of the house.

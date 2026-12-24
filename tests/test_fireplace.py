@@ -117,9 +117,14 @@ async def test_starts_after_it_lasts_and_stops_when_even(hass: HomeAssistant, fr
     assert hass.states.get(STATE).attributes["outdoor_average"] == 35
     await _run(hass, freezer, 8, 5)
     assert _st(hass) == "waiting"
+    left = hass.states.get(STATE).attributes["start_in_min"]
+    assert 1 <= left <= 3
+    await _run(hass, freezer, 1, 5)
+    assert hass.states.get(STATE).attributes["start_in_min"] == left - 1
     assert hass.states.get(FAN).state == "off"
-    await _run(hass, freezer, 4, 5)
+    await _run(hass, freezer, 3, 5)
     assert _st(hass) == "running"
+    assert hass.states.get(STATE).attributes["start_in_min"] is None
     assert hass.states.get(FAN).attributes["percentage"] == 75
     assert hass.states.get("sensor.co2_ventilation_fan_turned_on_by").state == "fireplace"
     assert hass.states.get("sensor.co2_ventilation_hvac_activity").attributes["called_by"] == ["fireplace"]
