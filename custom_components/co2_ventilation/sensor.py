@@ -23,10 +23,12 @@ except ImportError:  # Home Assistant before 2025.2
     )
 
 from . import Co2VentilationConfigEntry
+from .fireplace import FIRE_STATES
 from .humidifier import HUM_RUNNING, HUM_STATES
 from .const import (
     ACTIVITIES,
     CONF_CLIMATE,
+    CONF_FIRE_TEMPS,
     FAN_CALLERS,
     FAN_SPEED_OFF,
     FAN_SPEEDS,
@@ -65,6 +67,11 @@ async def async_setup_entry(
                     HumidityTargetSensor(controller, "humidity_target"),
                 ]
                 if controller.humidifier_configured
+                else []
+            ),
+            *(
+                [FireplaceSensor(controller, "fireplace_state")]
+                if controller.fireplace_configured
                 else []
             ),
             FanRuntimeSensor(controller, "filter_runtime"),
@@ -281,6 +288,7 @@ class FanCallerSensor(Co2VentilationEntity, SensorEntity):
             "co2": "mdi:molecule-co2",
             "shower": "mdi:shower-head",
             "remote": "mdi:remote",
+            "fireplace": "mdi:fireplace",
             "manual": "mdi:gesture-tap",
         }.get(self.native_value, "mdi:fan")
 
@@ -372,3 +380,34 @@ class LastCoolingSensor(Co2VentilationEntity, RestoreEntity, SensorEntity):
     @property
     def native_value(self):
         return self.controller.last_cooling
+
+
+class FireplaceSensor(Co2VentilationEntity, SensorEntity):
+    """What the fireplace routine is doing, and every sensor against its usual."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = FIRE_STATES
+    _attr_icon = "mdi:fireplace"
+
+    @property
+    def native_value(self) -> str:
+        return self.controller.fire.state
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        c = self.controller
+        return {
+            "room": c.fire.room,
+            "above_usual": c.fire.excess,
+            "outdoor_average": c.fire_outdoor,
+            "learned_at": c.fire_learned_at.isoformat() if c.fire_learned_at else None,
+            "sensors": [
+                {
+                    "entity_id": e,
+                    "now": c.fire_temp(e),
+                    "usual": c.fire.usual.get(e),
+                    "above_usual": c.fire.diffs.get(e),
+                }
+                for e in c.fireplace_config[CONF_FIRE_TEMPS]
+            ],
+        }

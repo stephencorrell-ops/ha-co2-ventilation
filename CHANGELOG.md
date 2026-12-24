@@ -4,6 +4,17 @@ All notable changes to CO2 Ventilation. Newest first.
 
 After updating in HACS, restart Home Assistant and refresh your dashboard (close and reopen the app on a phone or tablet) so the new card loads.
 
+## 0.19.0
+
+- New optional **Fireplace On** (under Configure): runs the house fan when the room with the fireplace gets warmer than usual compared with the rest of the house.
+  - Pick any number of house temperature sensors (two or more) and one or more outdoor sensors. Then choose the sensor that starts it on the CO2 card, under **Started by**.
+  - Each sensor's usual difference from the house is worked out from the last 14 days of Home Assistant history, so different brands and locations don't matter. It's worked out again every 12 hours, and hours when the fireplace room was unusually warm are left out.
+  - The fan starts when the room has been 4 °F above its usual for 10 minutes, runs at Medium, and stops when that drops below 2 °F. All adjustable.
+  - It only starts when the average of the outdoor sensors is below a limit (50 °F, adjustable). A run that has started finishes even if it warms up outside.
+  - Turning the fan off by hand keeps it off until the room is back near usual.
+- CO2 card: a Fireplace On section that collapses to one line and stays the way you left it on that device.
+- Thermostat card: a Fire lane and a fireplace fan runtime total.
+
 ## 0.18.1
 
 - Fix: the fan could be left running after a Home Assistant restart.

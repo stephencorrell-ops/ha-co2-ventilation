@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -37,6 +38,12 @@ from .const import (
 )
 from .controller import Co2VentilationController
 from .entity import Co2VentilationEntity
+from .fireplace import (
+    DEFAULT_HOLD,
+    DEFAULT_OFF_DELTA as FIRE_OFF_DELTA,
+    DEFAULT_ON_DELTA as FIRE_ON_DELTA,
+    DEFAULT_OUTDOOR_BELOW,
+)
 from .humidifier import (
     DEFAULT_EXTRA_RUN,
     DEFAULT_MIN_TARGET,
@@ -117,6 +124,8 @@ async def async_setup_entry(
             entities.append(ShowerNumber(controller, EXHAUST_SPEC))
     if controller.humidifier_configured:
         entities += [HumidifierNumber(controller, spec) for spec in HUMIDIFIER_SPECS]
+    if controller.fireplace_configured:
+        entities += [FireplaceNumber(controller, spec) for spec in FIREPLACE_SPECS]
     async_add_entities(entities)
 
 
@@ -355,11 +364,85 @@ class HumidifierNumber(Co2VentilationEntity, RestoreNumber):
         await super().async_added_to_hass()
         last = await self.async_get_last_number_data()
         if last is not None and last.native_value is not None:
-            setattr(self.controller.humidifier_settings, self._spec.key, last.native_value)
+            setattr(self._settings, self._spec.key, last.native_value)
 
     @property
     def native_value(self) -> float:
-        return getattr(self.controller.humidifier_settings, self._spec.key)
+        return getattr(self._settings, self._spec.key)
+
+    @property
+    def _settings(self) -> Any:
+        return self.controller.humidifier_settings
 
     async def async_set_native_value(self, value: float) -> None:
         self.controller.set_humidifier_settings(**{self._spec.key: value})
+
+
+# Fireplace On: degrees above usual to start and stop, how long, and the
+# outdoor limit. The two differences are plain numbers in °F (no device class,
+# which would convert them as if they were temperatures).
+FIREPLACE_SPECS = (
+    _Spec(
+        key="on_delta",
+        default=FIRE_ON_DELTA,
+        min_value=1,
+        max_value=15,
+        step=0.5,
+        unit=UnitOfTemperature.FAHRENHEIT,
+        device_class=None,
+        icon="mdi:thermometer-plus",
+    ),
+    _Spec(
+        key="off_delta",
+        default=FIRE_OFF_DELTA,
+        min_value=0.5,
+        max_value=10,
+        step=0.5,
+        unit=UnitOfTemperature.FAHRENHEIT,
+        device_class=None,
+        icon="mdi:thermometer-minus",
+    ),
+    _Spec(
+        key="hold_minutes",
+        default=DEFAULT_HOLD,
+        min_value=0,
+        max_value=60,
+        step=5,
+        unit=UnitOfTime.MINUTES,
+        device_class=NumberDeviceClass.DURATION,
+        icon="mdi:timer-outline",
+    ),
+    _Spec(
+        key="outdoor_below",
+        default=DEFAULT_OUTDOOR_BELOW,
+        min_value=0,
+        max_value=75,
+        step=1,
+        unit=UnitOfTemperature.FAHRENHEIT,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        icon="mdi:thermometer-chevron-down",
+    ),
+)
+
+
+class FireplaceNumber(HumidifierNumber):
+    """A Fireplace On setting."""
+
+    def __init__(self, controller: Co2VentilationController, spec: _Spec) -> None:
+        super().__init__(controller, spec)
+        self._attr_unique_id = f"{controller.entry.entry_id}_fireplace_{spec.key}"
+        self._attr_translation_key = f"fireplace_{spec.key}"
+
+    @property
+    def _settings(self) -> Any:
+        return self.controller.fire.settings
+
+    async def async_set_native_value(self, value: float) -> None:
+        key, s = self._spec.key, self._settings
+        on = value if key == "on_delta" else s.on_delta
+        off = value if key == "off_delta" else s.off_delta
+        if off >= on:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="fireplace_off_too_high"
+            )
+        self.controller.set_fire_settings(**{key: value})

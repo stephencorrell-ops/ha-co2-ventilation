@@ -1,7 +1,7 @@
 {
   "domain": "co2_ventilation",
   "name": "CO2 Ventilation",
-  "after_dependencies": ["frontend", "http"],
+  "after_dependencies": ["frontend", "http", "recorder"],
   "codeowners": ["@stephencorrell-ops"],
   "config_flow": true,
   "dependencies": [],
@@ -10,5 +10,5 @@
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/stephencorrell-ops/ha-co2-ventilation/issues",
   "requirements": [],
-  "version": "0.18.1"
+  "version": "0.19.0"
 }

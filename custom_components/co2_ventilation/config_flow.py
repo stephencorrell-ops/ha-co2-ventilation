@@ -29,6 +29,9 @@ from .const import (
     CONF_FAN_ENTITY,
     CONF_BATH_HUMIDITY,
     CONF_EXHAUST_FAN,
+    CONF_FIRE_OUTDOOR,
+    CONF_FIRE_TEMPS,
+    CONF_FIREPLACE,
     CONF_HOUSE_HUMIDITY,
     CONF_HUMIDITY,
     CONF_HUMIDIFIER,
@@ -93,7 +96,37 @@ def _schema(defaults: dict[str, Any], include_name: bool) -> vol.Schema:
         _humidifier_schema(defaults.get(CONF_HUMIDIFIER) or {}),
         {"collapsed": True},
     )
+    fields[vol.Optional(CONF_FIREPLACE)] = section(
+        _fireplace_schema(defaults.get(CONF_FIREPLACE) or {}),
+        {"collapsed": True},
+    )
     return vol.Schema(fields)
+
+
+def _fireplace_schema(current: dict[str, Any]) -> vol.Schema:
+    """Optional Fireplace On: house and outdoor temperature sensors."""
+    temps = selector.EntitySelector(
+        selector.EntitySelectorConfig(
+            domain="sensor", device_class=SensorDeviceClass.TEMPERATURE, multiple=True
+        )
+    )
+    return vol.Schema(
+        {
+            _optional(CONF_FIRE_TEMPS, current): temps,
+            _optional(CONF_FIRE_OUTDOOR, current): temps,
+        }
+    )
+
+
+def _errors(user_input: dict[str, Any]) -> dict[str, str]:
+    if not user_input[CONF_CO2_SENSORS]:
+        return {CONF_CO2_SENSORS: "no_sensors"}
+    fire = user_input.get(CONF_FIREPLACE) or {}
+    temps, outdoor = fire.get(CONF_FIRE_TEMPS) or [], fire.get(CONF_FIRE_OUTDOOR) or []
+    if (temps or outdoor) and (len(temps) < 2 or not outdoor):
+        # Half filled in, the feature would just never show up.
+        return {"base": "fireplace_incomplete"}
+    return {}
 
 
 def _humidifier_schema(current: dict[str, Any]) -> vol.Schema:
@@ -178,9 +211,8 @@ class Co2VentilationConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            if not user_input[CONF_CO2_SENSORS]:
-                errors[CONF_CO2_SENSORS] = "no_sensors"
-            else:
+            errors = _errors(user_input)
+            if not errors:
                 await self.async_set_unique_id(user_input[CONF_FAN_ENTITY])
                 self._abort_if_unique_id_configured()
                 name = user_input.pop(CONF_NAME)
@@ -206,9 +238,8 @@ class Co2VentilationOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            if not user_input[CONF_CO2_SENSORS]:
-                errors[CONF_CO2_SENSORS] = "no_sensors"
-            else:
+            errors = _errors(user_input)
+            if not errors:
                 return self.async_create_entry(data=user_input)
 
         current = {**self.config_entry.data, **self.config_entry.options}

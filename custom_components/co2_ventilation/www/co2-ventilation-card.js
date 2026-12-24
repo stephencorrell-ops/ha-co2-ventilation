@@ -1,7 +1,7 @@
 /* CO2 Ventilation card \u2014 ships with the co2_ventilation integration. */
 (() => {
 
-const CARD_VERSION = "0.18.1";
+const CARD_VERSION = "0.19.0";
 const PLATFORM = "co2_ventilation";
 const COLORS = ["#3987e5", "#1baf7a", "#eda100", "#eb6834", "#9085e9", "#e87ba4", "#008300", "#e66767"];
 const STATUS_TEXT = {
@@ -15,11 +15,11 @@ const STATUS_TEXT = {
 };
 const RANGES = [[6, "6 h"], [24, "24 h"], [168, "7 d"]];
 const rangeText = (h) => `Last ${RANGES.find(([x]) => x === h)?.[1].replace("7 d", "7 days").replace(" h", " hours") || h + " hours"}`;
-const SLIDER_KEYS = ["on", "off", "min", "son", "shigh", "soff", "smax", "ht", "hof", "hmin", "habv", "hext"];
+const SLIDER_KEYS = ["on", "off", "min", "son", "shigh", "soff", "smax", "ht", "hof", "hmin", "habv", "hext", "fon", "foff", "fhold", "fout"];
 // Units shown beside the sliders (the off-above temperature uses its entity's unit).
-const SLIDER_UNIT = { on: "ppm", off: "ppm", min: "min", son: "+%", shigh: "+%", soff: "+%", smax: "min", ht: "%", hof: "%", hmin: "%", hext: "min" };
+const SLIDER_UNIT = { on: "ppm", off: "ppm", min: "min", son: "+%", shigh: "+%", soff: "+%", smax: "min", ht: "%", hof: "%", hmin: "%", hext: "min", fon: "\u00b0F", foff: "\u00b0F", fhold: "min" };
 // Each setpoint section is folded into a summary row until you tap Edit.
-const SECTION_OF = { on: "co2", off: "co2", min: "co2", son: "sh", shigh: "sh", soff: "sh", smax: "sh", ht: "hu", hof: "hu", hmin: "hu", habv: "hu", hext: "hu" };
+const SECTION_OF = { on: "co2", off: "co2", min: "co2", son: "sh", shigh: "sh", soff: "sh", smax: "sh", ht: "hu", hof: "hu", hmin: "hu", habv: "hu", hext: "hu", fon: "fi", foff: "fi", fhold: "fi", fout: "fi" };
 // What the house humidifier is doing (the Humidifier sensor).
 const HUMIDIFIER_TEXT = {
   off: "Off",
@@ -33,6 +33,24 @@ const HUMIDIFIER_TEXT = {
   no_data: "No reading",
   disabled: "Off",
 };
+// What Fireplace On is doing (the Fireplace sensor).
+const FIREPLACE_TEXT = {
+  disabled: "Off",
+  pick_room: "Pick the room the fireplace is in",
+  learning: "Learning from history",
+  no_data: "No reading",
+  no_outdoor: "No outdoor reading",
+  too_warm: "Too warm outside to start",
+  watching: "Watching",
+  waiting: "Warming, about to start the fan",
+  running: "Running the fan",
+  stopped: "Stopped by hand until the room cools",
+};
+const FIRE_OPEN_KEY = "co2-ventilation-card:fireplace-open";
+// One decimal for sliders that move in half steps, else whole numbers.
+const fmtStep = (v, step) => (Number(step) % 1 ? Number(v).toFixed(1) : String(Math.round(v)));
+const deg = (v) => (Number.isFinite(v) ? `${v.toFixed(1)}\u00b0` : "\u2014");
+const degDiff = (v) => (Number.isFinite(v) ? `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(1)}\u00b0` : "\u2014");
 const FOLD_AFTER = 120; // seconds without a touch before an open section folds back up
 const SPEED_LABELS = { low: "Low", medium_low: "Med-low", medium: "Medium", medium_high: "Med-high", high: "High" };
 const SPEED_LEVEL = { low: 1, medium_low: 2, medium: 3, medium_high: 4 };
@@ -159,6 +177,14 @@ class Co2VentilationCard extends HTMLElement {
       hmin: byKey("humidifier_min_target", "_lowest_humidity_target"),
       habv: byKey("humidifier_off_above", "_humidifier_off_above"),
       hext: byKey("humidifier_extra_run_minutes", "_humidifier_extra_fan_run"),
+      firectl: byKey("fireplace", "_fireplace_on"),
+      firest: byKey("fireplace_state", "_fireplace"),
+      fireroom: byKey("fireplace_room", "_fireplace_room"),
+      firespeed: byKey("fireplace_speed", "_fireplace_fan_speed"),
+      fon: byKey("fireplace_on_delta", "_fireplace_fan_on_above_usual"),
+      foff: byKey("fireplace_off_delta", "_fireplace_fan_off_below"),
+      fhold: byKey("fireplace_hold_minutes", "_fireplace_must_last"),
+      fout: byKey("fireplace_outdoor_below", "_fireplace_only_when_outside_is_below"),
     };
   }
 
@@ -331,6 +357,17 @@ class Co2VentilationCard extends HTMLElement {
   .val input { width:58px; box-sizing:border-box; text-align:right; font:inherit; font-size:14px; color:var(--primary-text-color); background:var(--secondary-background-color); border:1px solid var(--divider-color); border-radius:6px; padding:4px 6px; -moz-appearance:textfield; }
   .val input::-webkit-outer-spin-button, .val input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
   .val input:focus { outline:none; border-color:var(--primary-color); }
+  .fhead { display:flex; align-items:center; gap:10px; flex:1; min-width:0; min-height:40px; padding:0; border:none; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+  .fhead .l { flex:0 0 auto; }
+  .fhead .sub { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .fbody[hidden] { display:none; }
+  .fstat { padding:0 0 6px 30px; }
+  .ftab { width:100%; border-collapse:collapse; font-size:13px; color:var(--primary-text-color); font-variant-numeric:tabular-nums; margin-bottom:4px; }
+  .ftab th { font-weight:400; font-size:12px; color:var(--secondary-text-color); text-align:right; padding:4px 0 4px 8px; }
+  .ftab td { text-align:right; padding:6px 0 6px 8px; border-top:1px solid var(--divider-color); white-space:nowrap; }
+  .ftab th:first-child, .ftab td:first-child { text-align:left; padding-left:0; white-space:normal; }
+  .ftab tr.fire td { font-weight:500; }
+  .row select { flex:1; min-width:0; font:inherit; font-size:14px; color:var(--primary-text-color); background:var(--secondary-background-color); border:1px solid var(--divider-color); border-radius:6px; padding:6px; }
   .lock { border:1px solid var(--divider-color); background:transparent; color:var(--primary-text-color); border-radius:16px; padding:4px 12px; font:inherit; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:6px; }
   .lock ha-icon { --mdc-icon-size:18px; color:inherit; }
   .lock { flex-shrink:0; }
@@ -397,6 +434,24 @@ class Co2VentilationCard extends HTMLElement {
       <div class="sub curve" id="hcurve"></div>
       </div>
     </div>` : ""}
+    ${e.firest ? `<div class="setpts" id="set_fi">
+      <div class="row sec"><button class="fhead" id="fihead" aria-controls="fibody"><ha-icon icon="mdi:fireplace"></ha-icon><span class="l">Fireplace On</span><span class="sub" id="fisum"></span><ha-icon id="fichev" icon="mdi:chevron-down"></ha-icon></button>
+        <button class="tg" id="firectl" aria-label="Fireplace On"></button></div>
+      <div class="fbody" id="fibody">
+      <div class="sub fstat" id="fistat"></div>
+      <table class="ftab"><thead><tr><th>Sensor</th><th>Now</th><th>Usually</th><th>Vs usual</th></tr></thead><tbody id="firows"></tbody></table>
+      <div class="row"><ha-icon icon="mdi:home-thermometer"></ha-icon><span class="l">Started by</span><select id="fireroom" aria-label="Sensor that starts it"></select></div>
+      <div class="row"><ha-icon icon="mdi:tune-variant"></ha-icon><span class="l">Settings</span><span class="grow sub sum" id="sum_fi"></span>
+        <button class="lock" id="ed_fi" aria-expanded="false" aria-controls="sl_fi" aria-label="Edit fireplace settings"><ha-icon icon="mdi:pencil"></ha-icon><span>Edit</span></button></div>
+      <div class="sliders" id="sl_fi" hidden>
+      ${this._sliderRow("fon", "mdi:thermometer-plus", "Fan on at", e.fon)}
+      ${this._sliderRow("foff", "mdi:thermometer-minus", "Fan off below", e.foff)}
+      ${this._sliderRow("fhold", "mdi:timer-outline", "Must last", e.fhold)}
+      ${this._sliderRow("fout", "mdi:thermometer-chevron-down", "Outside below", e.fout)}
+      <div class="row"><ha-icon icon="mdi:fan"></ha-icon><span class="l">Fan speed</span><select id="firespeed" aria-label="Fireplace fan speed"></select></div>
+      </div>
+      </div>
+    </div>` : ""}
   </div>
   ${this._config.show_chart ? `<div class="chart"><div class="rbar"><span class="sub" id="rangetxt"></span><span class="seg" id="range" role="group" aria-label="Chart range">${RANGES.map(([h, l]) => `<button data-h="${h}">${l}</button>`).join("")}</span></div><div class="legend" id="legend"></div><div id="svg"></div></div>` : ""}
 </ha-card>`;
@@ -419,6 +474,21 @@ class Co2VentilationCard extends HTMLElement {
     $("remote")?.querySelectorAll("button").forEach((b) =>
       b.addEventListener("click", () => this._call("select", "select_option", { entity_id: e.remote, option: b.dataset.o }))
     );
+    if ($("fihead")) {
+      let open = true;
+      try { open = localStorage.getItem(FIRE_OPEN_KEY) !== "0"; } catch (_) { /* storage blocked */ }
+      this._setFireOpen(open);
+      $("fihead").addEventListener("click", () => {
+        this._setFireOpen(!this._fireOpen);
+        try { localStorage.setItem(FIRE_OPEN_KEY, this._fireOpen ? "1" : "0"); } catch (_) { /* storage blocked */ }
+      });
+      $("firectl").addEventListener("click", () => this._call("switch", "toggle", { entity_id: e.firectl }));
+      for (const id of ["fireroom", "firespeed"]) {
+        $(id).addEventListener("change", () => {
+          if ($(id).value) this._call("select", "select_option", { entity_id: e[id], option: $(id).value });
+        });
+      }
+    }
     $("range")?.querySelectorAll("button").forEach((b) =>
       b.addEventListener("click", () => {
         const h = Number(b.dataset.h);
@@ -432,9 +502,9 @@ class Co2VentilationCard extends HTMLElement {
       })
     );
     this._updateRange();
-    this._open = { co2: false, sh: false, hu: false };
+    this._open = { co2: false, sh: false, hu: false, fi: false };
     clearTimeout(this._foldTimer);
-    for (const sec of ["co2", "sh", "hu"]) $(`ed_${sec}`)?.addEventListener("click", () => this._setOpen(sec, !this._open[sec]));
+    for (const sec of ["co2", "sh", "hu", "fi"]) $(`ed_${sec}`)?.addEventListener("click", () => this._setOpen(sec, !this._open[sec]));
     for (const key of SLIDER_KEYS) {
       const input = $(`s_${key}`);
       if (!input) continue;
@@ -446,7 +516,7 @@ class Co2VentilationCard extends HTMLElement {
       });
       input.addEventListener("input", () => {
         this._dragging = true;
-        $(`v_${key}`).value = input.value;
+        $(`v_${key}`).value = fmtStep(input.value, input.step);
       });
       input.addEventListener("change", async () => {
         this._dragging = false;
@@ -465,7 +535,7 @@ class Co2VentilationCard extends HTMLElement {
       box.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter") box.blur();
         if (ev.key === "Escape") {
-          box.value = Math.round(this._num(e[key]));
+          box.value = fmtStep(this._num(e[key]), input.step);
           box.blur();
         }
       });
@@ -474,11 +544,11 @@ class Co2VentilationCard extends HTMLElement {
         const lo = Number(input.min), hi = Number(input.max), step = Number(input.step) || 1;
         let v = Number(box.value);
         if (!Number.isFinite(v) || box.value === "") {
-          box.value = Math.round(this._num(e[key]));
+          box.value = fmtStep(this._num(e[key]), input.step);
           return;
         }
         v = Math.min(hi, Math.max(lo, Math.round(v / step) * step));
-        box.value = v;
+        box.value = fmtStep(v, step);
         input.value = v;
         this._armFold();
         await this._call("number", "set_value", { entity_id: e[key], value: v });
@@ -513,13 +583,15 @@ class Co2VentilationCard extends HTMLElement {
     const hum = callers.includes("humidity");
     const remote = callers.includes("remote");
     const humidHold = callers.includes("humidifier");
+    const fire = callers.includes("fireplace");
     const manual = callers.includes("manual") || remote;
     const how = remote ? "by remote" : "by hand";
 
     let what = key === "fan_only" && a.g_label ? a.g_label : ACTIVITY[key].text;
-    if (thermo && (co2 || hum)) what += " + ventilating";
+    if (thermo && (co2 || hum || fire)) what += " + ventilating";
     else if (thermo && manual) what += " + fan on";
     else if (key === "ventilating" && hum && !co2) what = "Clearing shower humidity";
+    else if (key === "ventilating" && fire && !co2) what = "Spreading fireplace heat";
     else if (key === "ventilating" && humidHold) what = "Humidifying";
     if (a.humidifying && what !== "Humidifying") what += " + humidifying";
 
@@ -532,8 +604,12 @@ class Co2VentilationCard extends HTMLElement {
     const co2Txt = `CO\u2082 in ${room || "the house"}${ppm != null ? ` \u00b7 ${Math.round(ppm)} ppm` : ""}`;
     const spLabel = speed ? SPEED_LABELS[speed] || speed : "";
     const humTxt = Number.isFinite(a.humidity_diff) ? `bathroom +${Math.round(a.humidity_diff)}%` : "";
-    const names = [thermo && nest, remote && "remote", co2 && (room ? `CO\u2082 in ${room}` : "CO\u2082"), hum && "shower humidity"].filter(Boolean);
+    const names = [thermo && nest, remote && "remote", co2 && (room ? `CO\u2082 in ${room}` : "CO\u2082"), hum && "shower humidity", fire && "the fireplace"].filter(Boolean);
     if (names.length > 1) who = [`Called by ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`, spLabel && `${spLabel} wins`];
+    else if (fire) {
+      const above = hass.states[e.firest]?.attributes?.above_usual;
+      who = ["Called by the fireplace", Number.isFinite(above) ? `room ${degDiff(above)} vs usual` : ""];
+    }
     else if (hum) who = ["Called by shower humidity", humTxt, a.shower_mode === "low" ? "drying out" : ""];
     else if (thermo && manual) who = [`Called by ${nest}`, `fan also on ${how}`];
     else if (thermo) who = [key === "fan_only" ? (a.g_label ? "Fan call on G" : `Called by ${nest} fan`) : `Called by ${nest}`, key.includes("aux") ? "aux heat" : ""];
@@ -615,6 +691,53 @@ class Co2VentilationCard extends HTMLElement {
     if (!open) this._dragging = false;
     if (open) this._armFold();
     else if (!Object.values(this._open).some(Boolean)) clearTimeout(this._foldTimer);
+  }
+
+  // Collapse the Fireplace On section to one line, or open it.
+  _setFireOpen(open) {
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    this._fireOpen = open;
+    $("fibody").hidden = !open;
+    $("fihead").setAttribute("aria-expanded", open ? "true" : "false");
+    $("fichev").setAttribute("icon", open ? "mdi:chevron-up" : "mdi:chevron-down");
+    if (!open && this._open?.fi) this._setOpen("fi", false);
+    if (this._built) this._updateFireplace();
+  }
+
+  _updateFireplace() {
+    const e = this._e, hass = this._hass;
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    const st = hass.states[e.firest];
+    const a = st?.attributes || {};
+    const on = hass.states[e.firectl]?.state === "on";
+    $("firectl").classList.toggle("on", on);
+    $("firectl").setAttribute("aria-pressed", on ? "true" : "false");
+    let what = FIREPLACE_TEXT[st?.state] || st?.state || "";
+    const x = a.above_usual;
+    if (Number.isFinite(x) && ["watching", "waiting", "running", "stopped", "too_warm"].includes(st?.state)) what += ` \u00b7 room ${degDiff(x)} vs usual`;
+    $("fisum").textContent = this._fireOpen ? "" : what;
+    $("fistat").textContent = [what, Number.isFinite(a.outdoor_average) ? `outside ${deg(a.outdoor_average)}` : ""].filter(Boolean).join(" \u00b7 ");
+    const rows = (a.sensors || [])
+      .map((s) => `<tr class="${s.entity_id === a.room ? "fire" : ""}"><td>${esc(hass.states[s.entity_id]?.attributes?.friendly_name || s.entity_id)}</td><td>${deg(s.now)}</td><td>${Number.isFinite(s.usual) ? degDiff(s.usual) : "learning"}</td><td>${degDiff(s.above_usual)}</td></tr>`)
+      .join("");
+    if (this._fireRows !== rows || !$("firows").innerHTML) {
+      this._fireRows = rows;
+      $("firows").innerHTML = rows;
+    }
+    for (const [id, label] of [["fireroom", (o) => o], ["firespeed", (o) => SPEED_LABELS[o] || o]]) {
+      const sel = $(id), s = hass.states[e[id]];
+      const opts = s?.attributes?.options || [];
+      const cur = opts.includes(s?.state) ? s.state : "";
+      const html = (cur ? "" : `<option value="">Pick one</option>`) + opts.map((o) => `<option value="${esc(o)}">${esc(label(o))}</option>`).join("");
+      if (sel._html !== html) {
+        sel._html = html;
+        sel.innerHTML = html;
+      }
+      if (this.shadowRoot.activeElement !== sel || !sel._cur || sel._cur !== cur) sel.value = cur;
+      sel._cur = cur;
+    }
+    const n = (k, step) => (this._num(e[k]) == null ? "\u2014" : fmtStep(this._num(e[k]), step));
+    $("sum_fi").textContent = `On +${n("fon", 0.5)}\u00b0 \u00b7 off +${n("foff", 0.5)}\u00b0 \u00b7 ${n("fhold", 1)} min \u00b7 outside below ${n("fout", 1)}\u00b0`;
   }
 
   _armFold() {
@@ -715,7 +838,7 @@ class Co2VentilationCard extends HTMLElement {
       if (v == null) continue;
       input.value = v;
       const box = $(`v_${key}`);
-      if (this.shadowRoot.activeElement !== box) box.value = Math.round(v);
+      if (this.shadowRoot.activeElement !== box) box.value = fmtStep(v, input.step);
     }
 
     // Folded summaries of the setpoint sections.
@@ -750,6 +873,7 @@ class Co2VentilationCard extends HTMLElement {
         $("hcurve").textContent = [30, 20, 10, 0, -10].map((f) => `${f}\u00b0F ${at(f)}%`).join(" \u00b7 ");
       }
     }
+    if ($("fihead")) this._updateFireplace();
     if ($("sum_sh")) $("sum_sh").textContent = `On +${r("son", "\u2014")}% \u00b7 high +${r("shigh", "\u2014")}% \u00b7 off +${r("soff", "\u2014")}% \u00b7 max ${r("smax", "\u2014")} min`;
 
     const legend = $("legend");
@@ -890,9 +1014,9 @@ const FAN_SPEEDS = ["low", "medium_low", "medium", "medium_high", "high"];
 // light and dark themes alike.
 const SPEED_MIX = { low: 22, medium_low: 38, medium: 55, medium_high: 74, high: 95 };
 const SPEED_COLOR = Object.fromEntries(Object.entries(SPEED_MIX).map(([k, p]) => [k, `color-mix(in srgb, var(--primary-text-color) ${p}%, transparent)`]));
-const MODE_COLOR = { heat: "#eb6834", strips: "#e34948", cool: "#2a78d6", fan: "#888780", vent: "#1baf7a", remote: "#6250d6", hand: "#6250d6", humid: "#3aa9d6" };
-const MODE_LABEL = { heat: "Heat pump", strips: "Heat strips", cool: "Cooling", fan: "Fan only", vent: "CO₂ ventilation", remote: "Fan on by remote", hand: "Fan on by hand", humid: "Humidifier" };
-const MODE_LANE = { heat: "Heat", strips: "Strips", cool: "Cool", speed: "Fan speed", vent: "Vent", remote: "Remote", humid: "Humid" };
+const MODE_COLOR = { heat: "#eb6834", strips: "#e34948", cool: "#2a78d6", fan: "#888780", vent: "#1baf7a", remote: "#6250d6", hand: "#6250d6", humid: "#3aa9d6", fire: "#c9850a" };
+const MODE_LABEL = { heat: "Heat pump", strips: "Heat strips", cool: "Cooling", fan: "Fan only", vent: "CO₂ ventilation", remote: "Fan on by remote", hand: "Fan on by hand", humid: "Humidifier", fire: "Fireplace fan" };
+const MODE_LANE = { heat: "Heat", strips: "Strips", cool: "Cool", speed: "Fan speed", vent: "Vent", remote: "Remote", humid: "Humid", fire: "Fire" };
 // Humidifier sensor states that mean it's running.
 const HUMID_RUNNING = ["humidifying", "holding"];
 const laneOf = (m) => (m === "hand" ? "remote" : m);
@@ -901,7 +1025,7 @@ const laneOf = (m) => (m === "hand" ? "remote" : m);
 // A fan held on only for the humidifier isn't ventilation: no Vent lane (the
 // Humid lane and the Fan speed lane show it).
 const ventKind = (caller, status) =>
-  caller === "humidifier" ? null : caller === "remote" ? "remote" : caller === "manual" ? "hand" : caller ? "vent" : status === "manual" ? "hand" : "vent";
+  caller === "humidifier" ? null : caller === "fireplace" ? "fire" : caller === "remote" ? "remote" : caller === "manual" ? "hand" : caller ? "vent" : status === "manual" ? "hand" : "vent";
 
 // Decide what the system is doing from the 24 V calls (O is on in cooling).
 // Y + O + W2 is a defrost cycle (heat pump reversed, strips on), not cooling.
@@ -1002,6 +1126,7 @@ class Co2ThermostatCard extends HTMLElement {
       caller: byKey("fan_caller"),
       fspeed: byKey("fan_speed"),
       humst: byKey("humidifier_state"),
+      firest: byKey("fireplace_state"),
       htarget: byKey("humidity_target"),
       on: byKey("on_setpoint"),
       off: byKey("off_setpoint"),
@@ -1398,7 +1523,7 @@ class Co2ThermostatCard extends HTMLElement {
   }
 
   _legend() {
-    const modes = [...LEGEND_MODES, ...(this._e?.humst ? ["humid"] : [])].map((m) => `<span><i style="background:${MODE_COLOR[m]}"></i>${esc(m === "remote" ? "Remote or by hand" : this._ml(m))}</span>`).join("");
+    const modes = [...LEGEND_MODES, ...(this._e?.humst ? ["humid"] : []), ...(this._e?.firest ? ["fire"] : [])].map((m) => `<span><i style="background:${MODE_COLOR[m]}"></i>${esc(m === "remote" ? "Remote or by hand" : this._ml(m))}</span>`).join("");
     const speeds = this._e?.fspeed ? `<span>Fan speed ${FAN_SPEEDS.map((sp) => `<i style="background:${SPEED_COLOR[sp]}" title="${SPEED_LABELS[sp]}"></i>`).join("")} low to high</span>` : "";
     return modes + speeds;
   }
@@ -1428,7 +1553,7 @@ class Co2ThermostatCard extends HTMLElement {
     const main = modes.filter((m) => m !== ventKey);
     const pill = $("pill");
     const defrost = this._on(e.y) && this._on(e.o) && this._on(e.w2);
-    const extra = ventKey && ventKey !== "vent" ? ` + ${ventKey === "remote" ? "remote" : "fan by hand"}` : "";
+    const extra = ventKey && ventKey !== "vent" ? ` + ${ventKey === "remote" ? "remote" : ventKey === "fire" ? "fireplace" : "fan by hand"}` : "";
     const humidOn = HUMID_RUNNING.includes(hass.states[e.humst]?.state);
     let label = defrost ? "Defrost, heat strips on" : main.length ? main.map((m) => this._ml(m)).join(" + ") + extra : vent ? MODE_LABEL[ventKey] : humidOn ? "Humidifying" : "Idle";
     if (humidOn && label !== "Humidifying") label += " + humidifying";
@@ -1453,7 +1578,7 @@ class Co2ThermostatCard extends HTMLElement {
       [e.y, "Y", "Compressor"],
       [e.o, "O", "Cool valve"],
       [e.w2, "W2", "Heat strips"],
-      [e.vent, "Vent", ventKey === "remote" ? "Remote" : ventKey === "hand" ? "By hand" : speedTxt || "CO₂ fan"],
+      [e.vent, "Vent", ventKey === "remote" ? "Remote" : ventKey === "hand" ? "By hand" : ventKey === "fire" ? "Fireplace" : speedTxt || "CO₂ fan"],
     ]
       .filter(([id]) => id)
       .map(([id, k, n]) => `<span class="chip ${(id === e.g ? this._gNow() : this._on(id)) ? "on" : ""}" title="${esc(id)}"><i></i><b>${k}</b> ${esc(n)}</span>`)
@@ -1535,7 +1660,7 @@ class Co2ThermostatCard extends HTMLElement {
     };
 
     // 13-px activity lanes, then the three panels and the time axis.
-    const lanes = e.humst ? [...LANES, "humid"] : LANES;
+    const lanes = [...LANES, ...(e.humst ? ["humid"] : []), ...(e.firest ? ["fire"] : [])];
     const P = 13 * (lanes.length - 5); // panels shift down for lanes past the fifth
     let svg = `<svg viewBox="0 0 ${W} ${430 + P}" width="100%" role="img" aria-label="Thermostat activity over the last ${this._hours} hours, with temperature, humidity and CO2 below on the same time axis">`;
 
@@ -1602,7 +1727,7 @@ class Co2ThermostatCard extends HTMLElement {
     for (const s of segs) totals[laneOf(s.m)] = (totals[laneOf(s.m)] || 0) + (s.b - s.a);
     // Remote shows only when it ran in this window, to keep the row short.
     if (e.humst) totals.humid = humidSegs.reduce((n, s) => n + (s.b - s.a), 0);
-    const show = ["heat", "strips", "cool", "vent", ...(totals.remote ? ["remote"] : []), ...(e.humst ? ["humid"] : [])];
+    const show = ["heat", "strips", "cool", "vent", ...(totals.remote ? ["remote"] : []), ...(e.humst ? ["humid"] : []), ...(e.firest ? ["fire"] : [])];
     const tot = this.shadowRoot.getElementById("totals");
     if (tot) tot.style.setProperty("--cols", show.length);
     if (tot) tot.innerHTML = show.map((m) => `<div><div class="n"><i style="background:${MODE_COLOR[m]}"></i>${esc(m === "remote" ? "Remote / by hand" : this._ml(m))}</div><div class="v">${fmtDur(totals[m] || 0)}</div></div>`).join("");
@@ -1624,7 +1749,7 @@ class Co2ThermostatCard extends HTMLElement {
 
   _panel(title, pts, y0, ph, color, segs, x, start, end, setSeries, decimals, refs = []) {
     let s = `<text x="${this._geom.L}" y="${y0 - 5}">${title}</text>`;
-    for (const sg of segs) if (sg.m !== "fan") s += `<rect x="${x(sg.a).toFixed(1)}" y="${y0}" width="${Math.max(1, x(sg.b) - x(sg.a)).toFixed(1)}" height="${ph}" fill="${MODE_COLOR[sg.m]}" opacity="${["vent", "remote", "hand"].includes(sg.m) ? 0.1 : 0.13}"/>`;
+    for (const sg of segs) if (sg.m !== "fan") s += `<rect x="${x(sg.a).toFixed(1)}" y="${y0}" width="${Math.max(1, x(sg.b) - x(sg.a)).toFixed(1)}" height="${ph}" fill="${MODE_COLOR[sg.m]}" opacity="${["vent", "remote", "hand", "fire"].includes(sg.m) ? 0.1 : 0.13}"/>`;
     const vals = [...pts.map((p) => p.v), ...setSeries.flatMap(([a]) => a.map((p) => p.v)), ...refs.map(([v]) => v)];
     if (!pts.length) {
       s += `<rect x="${this._geom.L}" y="${y0}" width="${640 - this._geom.L - this._geom.R}" height="${ph}" fill="none" stroke="var(--divider-color)"/>`;

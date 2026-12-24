@@ -54,12 +54,25 @@
               "humidifier_entity": "The switch or relay that turns the humidifier on. The humidifier's own controller shouldn't call the fan by itself.",
               "outdoor_temperature": "Sets the humidity target. If it goes unavailable, the humidifier stops."
             }
+          },
+          "fireplace": {
+            "name": "Fireplace On (optional)",
+            "description": "Runs the house fan when the room with the fireplace gets warmer than usual compared with the rest of the house. Each sensor's usual difference is learned from the last 14 days of Home Assistant history, so different brands and locations don't matter. Pick the fireplace room and adjust the limits on the card or the device page.",
+            "data": {
+              "temperature_sensors": "House temperature sensors",
+              "outdoor_sensors": "Outdoor temperature sensors"
+            },
+            "data_description": {
+              "temperature_sensors": "Two or more, including the one in the fireplace room. There's no limit.",
+              "outdoor_sensors": "One or more, averaged, skipping any that are offline. The fan only starts when the average is below the outdoor limit."
+            }
           }
         }
       }
     },
     "error": {
-      "no_sensors": "Pick at least one CO2 sensor."
+      "no_sensors": "Pick at least one CO2 sensor.",
+      "fireplace_incomplete": "Fireplace On needs at least two house temperature sensors and one outdoor sensor."
     },
     "abort": {
       "already_configured": "CO2 Ventilation is already set up for this fan. To change sensors or settings, open the integration and choose Configure."
@@ -113,12 +126,25 @@
               "humidifier_entity": "The switch or relay that turns the humidifier on. The humidifier's own controller shouldn't call the fan by itself.",
               "outdoor_temperature": "Sets the humidity target. If it goes unavailable, the humidifier stops."
             }
+          },
+          "fireplace": {
+            "name": "Fireplace On (optional)",
+            "description": "Runs the house fan when the room with the fireplace gets warmer than usual compared with the rest of the house. Each sensor's usual difference is learned from the last 14 days of Home Assistant history, so different brands and locations don't matter. Pick the fireplace room and adjust the limits on the card or the device page.",
+            "data": {
+              "temperature_sensors": "House temperature sensors",
+              "outdoor_sensors": "Outdoor temperature sensors"
+            },
+            "data_description": {
+              "temperature_sensors": "Two or more, including the one in the fireplace room. There's no limit.",
+              "outdoor_sensors": "One or more, averaged, skipping any that are offline. The fan only starts when the average is below the outdoor limit."
+            }
           }
         }
       }
     },
     "error": {
-      "no_sensors": "Pick at least one CO2 sensor."
+      "no_sensors": "Pick at least one CO2 sensor.",
+      "fireplace_incomplete": "Fireplace On needs at least two house temperature sensors and one outdoor sensor."
     }
   },
   "entity": {
@@ -161,6 +187,18 @@
       },
       "humidifier_extra_run_minutes": {
         "name": "Humidifier extra fan run"
+      },
+      "fireplace_on_delta": {
+        "name": "Fireplace fan on above usual"
+      },
+      "fireplace_off_delta": {
+        "name": "Fireplace fan off below"
+      },
+      "fireplace_hold_minutes": {
+        "name": "Fireplace must last"
+      },
+      "fireplace_outdoor_below": {
+        "name": "Fireplace only when outside is below"
       }
     },
     "select": {
@@ -182,6 +220,18 @@
           "medium": "Medium",
           "medium_high": "Medium-high"
         }
+      },
+      "fireplace_room": {
+        "name": "Fireplace room"
+      },
+      "fireplace_speed": {
+        "name": "Fireplace fan speed",
+        "state": {
+          "low": "Low",
+          "medium_low": "Medium-low",
+          "medium": "Medium",
+          "medium_high": "Medium-high"
+        }
       }
     },
     "switch": {
@@ -193,6 +243,9 @@
       },
       "humidifier": {
         "name": "Humidifier control"
+      },
+      "fireplace": {
+        "name": "Fireplace On"
       }
     },
     "button": {
@@ -232,7 +285,8 @@
           "shower": "Shower humidity",
           "remote": "Remote",
           "manual": "By hand",
-          "humidifier": "Humidifier"
+          "humidifier": "Humidifier",
+          "fireplace": "Fireplace"
         }
       },
       "fan_speed": {
@@ -287,6 +341,21 @@
       },
       "humidity_target": {
         "name": "Humidity target"
+      },
+      "fireplace_state": {
+        "name": "Fireplace",
+        "state": {
+          "disabled": "Off",
+          "pick_room": "Pick the fireplace room",
+          "learning": "Learning",
+          "no_data": "No reading",
+          "no_outdoor": "No outdoor reading",
+          "too_warm": "Too warm outside",
+          "watching": "Watching",
+          "waiting": "Room is warming",
+          "running": "Running the fan",
+          "stopped": "Stopped by hand"
+        }
       }
     }
   },
@@ -302,6 +371,9 @@
     },
     "off_above_on": {
       "message": "The off setpoint must be below the on setpoint ({on} ppm)."
+    },
+    "fireplace_off_too_high": {
+      "message": "The fan-off difference has to be below the fan-on difference."
     }
   }
 }

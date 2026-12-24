@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
+from math import isfinite
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -41,6 +42,7 @@ from .const import (
     CALLER_CO2,
     CALLER_HUMIDITY,
     CALLER_MANUAL,
+    CALLER_FIREPLACE,
     CALLER_REMOTE,
     CALLER_THERMOSTAT,
     CONF_CALL_G,
@@ -51,6 +53,9 @@ from .const import (
     CONF_BATH_HUMIDITY,
     CONF_CLIMATE,
     CONF_EXHAUST_FAN,
+    CONF_FIRE_OUTDOOR,
+    CONF_FIRE_TEMPS,
+    CONF_FIREPLACE,
     CONF_HOUSE_HUMIDITY,
     CONF_HUMIDITY,
     CONF_HUMIDIFIER,
@@ -72,6 +77,7 @@ from .const import (
     FAN_CALLER_SHOWER,
     SPEED_BY_LEVEL,
     SPEED_LEVEL,
+    SPEED_MEDIUM,
     THERMOSTAT_CALL_LEVEL,
     STATUS_DISABLED,
     STATUS_HOLDING,
@@ -84,6 +90,7 @@ from .const import (
     SHOWER_KEYS,
     THERMOSTAT_KEYS,
 )
+from .fireplace import Fireplace, learn_usual
 from .humidifier import (
     FAN_LEVEL as HUMIDIFIER_FAN_LEVEL,
     HUM_COOLING,
@@ -103,6 +110,7 @@ from .humidifier import (
     to_fahrenheit,
 )
 from .humidity import MODE_HIGH, MODE_LOW, ShowerHumidity
+from .temp_history import async_hourly_temps
 from .runtime import FanRuntimeTracker
 
 # How often to re-check the shower timers (minimum high time, maximum run).
@@ -116,6 +124,10 @@ HUMIDIFIER_COOLING_MIN = timedelta(minutes=5)
 HUMIDIFIER_TICK = timedelta(seconds=30)
 # If the fan is still on this long after we turned it off, ask again.
 OFF_RETRY_SECONDS = 30
+FIRE_TICK = timedelta(seconds=30)
+FIRE_RELEARN = timedelta(hours=12)
+# A temperature sensor that hasn't reported for this long doesn't count.
+TEMP_STALE = timedelta(hours=3)
 OFF_RETRIES = 5
 
 _LOGGER = logging.getLogger(__name__)
@@ -182,6 +194,12 @@ class Co2VentilationController:
         self._hold_spent = False
         self._hum_cooling_since: datetime | None = None
         self._hum_requested: bool | None = None
+        # Fireplace On.
+        self.fire = Fireplace()
+        self.fire_speed: str = SPEED_MEDIUM
+        self.fire_outdoor: float | None = None
+        self.fire_learned_at: datetime | None = None
+        self._fire_hourly: dict[str, dict[int, float]] = {}
         self._fan_off_sent: datetime | None = None
         self._fan_on_sent: datetime | None = None
         # Last on/off the fan really reported (None = not heard from yet).
@@ -304,6 +322,92 @@ class Co2VentilationController:
             return None
         return round(to_fahrenheit(value, state.attributes.get("unit_of_measurement")), 1)
 
+    # ----- Fireplace On ---------------------------------------------------
+
+    @property
+    def fireplace_config(self) -> dict[str, list[str]]:
+        section = self._conf(CONF_FIREPLACE) or {}
+        return {key: list(section.get(key) or []) for key in (CONF_FIRE_TEMPS, CONF_FIRE_OUTDOOR)}
+
+    @property
+    def fireplace_configured(self) -> bool:
+        c = self.fireplace_config
+        return len(c[CONF_FIRE_TEMPS]) >= 2 and bool(c[CONF_FIRE_OUTDOOR])
+
+    def fire_temp(self, entity_id: str) -> float | None:
+        """A temperature sensor's reading in °F, or None if it's gone quiet."""
+        state = self.hass.states.get(entity_id)
+        if state is None or dt_util.utcnow() - state.last_reported > TEMP_STALE:
+            return None
+        try:
+            value = float(state.state)
+        except ValueError:
+            return None
+        if not isfinite(value):
+            return None
+        return round(to_fahrenheit(value, state.attributes.get("unit_of_measurement")), 1)
+
+    @callback
+    def _update_fireplace(self) -> None:
+        if not self.fireplace_configured:
+            return
+        c = self.fireplace_config
+        outdoor = [t for t in map(self.fire_temp, c[CONF_FIRE_OUTDOOR]) if t is not None]
+        self.fire_outdoor = round(sum(outdoor) / len(outdoor), 1) if outdoor else None
+        self.fire.update(
+            dt_util.utcnow(), {e: self.fire_temp(e) for e in c[CONF_FIRE_TEMPS]}, self.fire_outdoor
+        )
+
+    async def _async_learn_fireplace(self, _now: datetime | None = None) -> None:
+        """Work out each sensor's usual difference from the recorded history."""
+        try:
+            hourly = await async_hourly_temps(self.hass, self.fireplace_config[CONF_FIRE_TEMPS])
+        except Exception:  # noqa: BLE001 - keep what we had and try again later
+            _LOGGER.exception("Could not read temperature history for Fireplace On")
+            return
+        if any(hourly.values()):
+            self._fire_hourly = hourly
+            self.fire_learned_at = dt_util.utcnow()
+        self._relearn()
+
+    @callback
+    def _relearn(self) -> None:
+        usual = learn_usual(self._fire_hourly, self.fire.room)
+        if usual:
+            self.fire.usual = usual
+        self.evaluate()
+
+    @callback
+    def _start_learning(self, _hass: HomeAssistant | None = None) -> None:
+        self.entry.async_create_background_task(
+            self.hass, self._async_learn_fireplace(), "co2_ventilation fireplace history"
+        )
+
+    @callback
+    def _fire_tick(self, _now: datetime) -> None:
+        self.evaluate()
+
+    @callback
+    def set_fire_room(self, entity_id: str | None) -> None:
+        self.fire.set_room(entity_id)
+        self._relearn()
+
+    @callback
+    def set_fire_enabled(self, enabled: bool) -> None:
+        self.fire.enabled = enabled
+        self.evaluate()
+
+    @callback
+    def set_fire_speed(self, speed: str) -> None:
+        self.fire_speed = speed
+        self.evaluate()
+
+    @callback
+    def set_fire_settings(self, **values: float) -> None:
+        for key, value in values.items():
+            setattr(self.fire.settings, key, value)
+        self.evaluate()
+
     def _runtime_watched(self) -> list[str]:
         """Entities that mean the blower is running when any of them is on."""
         t = self.thermostat
@@ -342,6 +446,14 @@ class Co2VentilationController:
             self._unsubs.append(
                 async_track_time_interval(self.hass, self._humidifier_tick, HUMIDIFIER_TICK)
             )
+        if self.fireplace_configured:
+            c = self.fireplace_config
+            watched += [*c[CONF_FIRE_TEMPS], *c[CONF_FIRE_OUTDOOR]]
+            self._unsubs += [
+                async_track_time_interval(self.hass, self._fire_tick, FIRE_TICK),
+                async_track_time_interval(self.hass, self._async_learn_fireplace, FIRE_RELEARN),
+                async_at_started(self.hass, self._start_learning),
+            ]
         if self.shower_configured:
             watched += [self.shower_config[CONF_BATH_HUMIDITY], *self.house_humidity_sources()]
             if self.shower_config[CONF_EXHAUST_FAN]:
@@ -419,6 +531,7 @@ class Co2VentilationController:
             and self.max_co2 >= self.on_setpoint
         )
         self._sync_trigger()
+        self._update_fireplace()
         if self._co2_on:
             _LOGGER.debug("Startup: CO2 %s is high, fan on", self.max_co2)
             self._we_turned_on = False  # take it over below
@@ -427,7 +540,7 @@ class Co2VentilationController:
             # run at the right speed, or turned off if nothing needs it.
             _LOGGER.debug("Startup: fan not available yet")
             self._we_turned_on = True
-        elif self._co2_on or self._shower_level() or self.remote_on:
+        elif self._co2_on or self._shower_level() or self.remote_on or self.fire.active:
             self._apply(force=True)
         else:
             # Whatever had it on (a remote, a timer, the humidifier) was
@@ -469,6 +582,7 @@ class Co2VentilationController:
                 if self.shower.active:
                     # Turned off during a shower: leave it off for this shower.
                     self._hum_suppressed = True
+                self.fire.stop_by_hand()
                 self._we_turned_on = False
                 self._co2_on = False
                 self._hum_driving = False
@@ -492,6 +606,8 @@ class Co2VentilationController:
             return CALLER_REMOTE
         if self._hum_driving and not self._co2_on:
             return FAN_CALLER_SHOWER
+        if self.fire.active and not self._co2_on:
+            return CALLER_FIREPLACE
         if self._humid_fan and not self._co2_on:
             return FAN_CALLER_HUMIDIFIER
         return FAN_CALLER_CO2
@@ -628,11 +744,17 @@ class Co2VentilationController:
             else:
                 if self.remote_on:
                     called_by.append(CALLER_REMOTE)
-                if self._co2_on or not (self._hum_driving or self.remote_on or self._humid_fan):
+                if self.fire.active:
+                    called_by.append(CALLER_FIREPLACE)
+                if self._co2_on or not (
+                    self._hum_driving or self.remote_on or self._humid_fan or self.fire.active
+                ):
                     called_by.append(CALLER_CO2)
                 if self._hum_driving:
                     called_by.append(CALLER_HUMIDITY)
-                if self._humid_fan and not (self._co2_on or self._hum_driving or self.remote_on):
+                if self._humid_fan and not (
+                    self._co2_on or self._hum_driving or self.remote_on or self.fire.active
+                ):
                     called_by.append(FAN_CALLER_HUMIDIFIER)
 
         # The motor runs the highest tap that's energized.
@@ -684,6 +806,7 @@ class Co2VentilationController:
         if self.ready:
             self._update_shower()
             self._decide_co2()
+            self._update_fireplace()
             self._decide_humidifier()
             self._apply()
             self._sync_humidifier()
@@ -742,7 +865,7 @@ class Co2VentilationController:
             g = False
         if g or w2 or (y and not o):
             return True
-        if self._co2_on or self._shower_level() or self.remote_on:
+        if self._co2_on or self._shower_level() or self.remote_on or self.fire.active:
             return True
         # On by hand, unless it's still going off after we turned it off.
         return self._fan_is_on() and not self._we_turned_on and not self._fan_off_pending()
@@ -955,6 +1078,8 @@ class Co2VentilationController:
             levels.append(shower)
         if self.remote_on:
             levels.append(SPEED_LEVEL.get(self.remote_speed, 1))
+        if self.fire.active:
+            levels.append(SPEED_LEVEL.get(self.fire_speed, 1))
         if self._humid_fan:
             levels.append(HUMIDIFIER_FAN_LEVEL)
         elif self._humidifying and self._we_turned_on and levels:

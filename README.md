@@ -112,6 +112,18 @@ The humidifier's own controller shouldn't call the fan (G) by itself, or it can 
 | `number.co2_ventilation_humidifier_off_above` | Never runs above this outdoor temperature (default 60 °F) |
 | `number.co2_ventilation_humidifier_extra_fan_run` | How long it may hold the fan on (default 60 minutes) |
 
+
+## Fireplace On (optional)
+
+Spreads the heat when the fireplace room gets warmer than the rest of the house. Under **Configure > Fireplace On**, pick two or more house temperature sensors (no upper limit) and at least one outdoor sensor, then choose the fireplace room's sensor under **Started by** on the CO2 card.
+
+- **Usual differences:** sensors of different brands in different places never agree, so each one's usual difference from the house is learned from the last 14 days of Home Assistant history (hourly statistics, or recorded readings if a sensor has none). A sensor needs 24 hours of history to count. Hours when the fireplace room was unusually warm are left out. If the fire burns most hours of the day for two weeks, that can start to look usual.
+- **When it runs:** the fireplace room has to be **4 °F** above its usual, against the middle of the other sensors, for **10 minutes**, with the outdoor average below **50 °F**. It stops when the room is less than **2 °F** above usual. All adjustable.
+- **Outdoor limit:** it only affects starting. With no outdoor reading at all it won't start.
+- **By hand:** turning the fan off during a run keeps it off until the room is back near usual. A fan already on by hand is left at its speed.
+- **Restarts:** the fan goes off with the startup check, and comes back on once the room has been warm for the set time again.
+- A sensor that hasn't reported for 3 hours is skipped.
+
 ## Thermostat and fan runtime
 
 Under **Configure**, the optional **Thermostat** section takes:

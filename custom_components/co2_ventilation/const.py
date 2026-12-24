@@ -32,6 +32,10 @@ CONF_HUMIDIFIER = "humidifier"
 CONF_HUMIDIFIER_ENTITY = "humidifier_entity"
 CONF_OUTDOOR_TEMP = "outdoor_temperature"
 HUMIDIFIER_KEYS = (CONF_HUMIDIFIER_ENTITY, CONF_OUTDOOR_TEMP)
+# Optional Fireplace On section: house and outdoor temperature sensors (lists).
+CONF_FIREPLACE = "fireplace"
+CONF_FIRE_TEMPS = "temperature_sensors"
+CONF_FIRE_OUTDOOR = "outdoor_sensors"
 
 THERMOSTAT_KEYS = (
     CONF_CLIMATE,
@@ -95,6 +99,7 @@ CALLER_THERMOSTAT = "thermostat"
 CALLER_CO2 = "co2"
 CALLER_MANUAL = "manual"
 CALLER_REMOTE = "remote"
+CALLER_FIREPLACE = "fireplace"
 # Who turned the fan on, for the Fan turned on by sensor (and its history,
 # which the thermostat card uses to split CO2 runs from remote ones).
 FAN_CALLER_OFF = "off"
@@ -109,6 +114,7 @@ FAN_CALLERS = [
     CALLER_REMOTE,
     CALLER_MANUAL,
     FAN_CALLER_HUMIDIFIER,
+    CALLER_FIREPLACE,
 ]
 # Blower speed (tap) for each thermostat call, as wired at the air handler:
 # G and Y run medium (tap 3), the heat strips (W2) run high (tap 5).

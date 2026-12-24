@@ -30,6 +30,8 @@ async def async_setup_entry(
         entities.append(ShowerVentilationSwitch(controller, "shower"))
     if controller.humidifier_configured:
         entities.append(HumidifierControlSwitch(controller, "humidifier"))
+    if controller.fireplace_configured:
+        entities.append(FireplaceSwitch(controller, "fireplace"))
     async_add_entities(entities)
 
 
@@ -98,3 +100,25 @@ class HumidifierControlSwitch(Co2VentilationEntity, SwitchEntity, RestoreEntity)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self.controller.set_humidifier_enabled(False)
+
+
+class FireplaceSwitch(Co2VentilationEntity, SwitchEntity, RestoreEntity):
+    """Lets the fireplace routine start the fan. Off also ends a run."""
+
+    _attr_icon = "mdi:fireplace"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None:
+            self.controller.fire.enabled = last.state != STATE_OFF
+
+    @property
+    def is_on(self) -> bool:
+        return self.controller.fire.enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self.controller.set_fire_enabled(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self.controller.set_fire_enabled(False)
